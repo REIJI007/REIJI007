@@ -171,18 +171,18 @@ def motes(c, H):
     return out
 
 def petals(c, H):
-    """季节花瓣飘落：冬 山茶花瓣 / 春 樱瓣 / 夏 蔷薇花瓣 / 秋 桂花（与季节分隔线同步）"""
+    """樱花花瓣飘落：全年统一使用带浅缺口的樱瓣轮廓，保留轻盈的旋转与左右摇摆"""
     import random
     rnd = random.Random(1125)
-    season = SEASON[TODAY.month]
-    shapes = {
-        "camellia": f'<path d="M0 -6 C5 -6 7 -1 5 3 C3 6 -3 6 -5 3 C-7 -1 -5 -6 0 -6 Z" fill="#a83a44" stroke="#5a1b20" stroke-width=".5"/>',
-        "sakura": f'<path d="M0 6 C-5 2 -5 -4 -2 -6 L0 -4.6 L2 -6 C5 -4 5 2 0 6 Z" fill="{c["petal"]}" stroke="{c["accent"]}" stroke-width=".5"/>',
-        "rose": '<path d="M0 -7 C6 -6 7 0 4 4 C2 6 -2 6 -4 4 C-7 0 -6 -6 0 -7 Z" fill="#7a2430" stroke="#4d161b" stroke-width=".5"/>',
-        "osmanthus": "".join(f'<circle cx="{1.9*math.cos(math.radians(45+90*k)):.2f}" cy="{1.9*math.sin(math.radians(45+90*k)):.2f}" '
-                             f'r="1.9" fill="#d9a441"/>' for k in range(4)) + '<circle r=".9" fill="#a8574f"/>',
-    }
-    shape = shapes[season]
+    # 樱花单片花瓣：宽圆的外缘带浅缺口，向花托收窄；细线表现柔和的瓣脉。
+    shape = (
+        f'<path d="M0 7 C-3.7 4.2 -6.2 .2 -5.8 -3.7 '
+        f'C-5.5 -7 -2.7 -8.1 0 -5.8 C2.7 -8.1 5.5 -7 5.8 -3.7 '
+        f'C6.2 .2 3.7 4.2 0 7 Z" fill="{c["petal"]}" '
+        f'stroke="{c["accent"]}" stroke-width=".55"/>'
+        f'<path d="M0 5.2 C.15 2.1 0 -.9 0 -5" fill="none" '
+        f'stroke="{c["accent"]}" stroke-opacity=".42" stroke-width=".45"/>'
+    )
     fall = lambda name, sw: (
         f"@keyframes {name}{{0%{{transform:translate(0,0) rotate(0);opacity:0}}6%{{opacity:.92}}"
         f"25%{{transform:translate({28*sw}px,{H*.25:.0f}px) rotate({100*sw}deg)}}"
@@ -192,7 +192,7 @@ def petals(c, H):
     out = f"<style>{fall('fallA', 1)}{fall('fallB', -1)}</style>"
     for i in range(12):
         x = rnd.uniform(40, W - 40)
-        sc = rnd.uniform(1, 1.7) * (1.4 if season == "osmanthus" else 1)
+        sc = rnd.uniform(1, 1.7)
         dur = rnd.uniform(11, 18)
         delay = -rnd.uniform(0, dur)
         anim = rnd.choice(["fallA", "fallB"])
