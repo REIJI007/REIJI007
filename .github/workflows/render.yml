@@ -1,11 +1,15 @@
-# 用霞鹜文楷重新渲染主页卡片（light / dark 两版）并刷新统计；主题按台北时间每日切换
+# 用霞鹜文楷重新渲染主页卡片（light / dark 两版）并刷新统计；主题按台北时间切换
 name: Render profile
 
 on:
   schedule:
-    # 台北时间：00:17 刷新统计，06:17 切换浅色，18:17 切换深色。
-    # 使用 :17 避开整点高峰；脚本会以实际启动时的台北时间决定主题。
+    # 台北时间 00:17 / 06:17 / 18:17：完整渲染（刷新统计 + 两版卡片 + 切换主题）
     - cron: "17 0,6,18 * * *"
+      timezone: "Asia/Taipei"
+    # 每 30 分钟一次的主题自检（只改 README 引用，不取数不渲染）。
+    # GitHub 定时任务是尽力而为：高峰期会延迟数小时，甚至直接丢弃，
+    # 所以不能只靠 06:17 / 18:17 两个时间点；自检幂等，主题没变就不会提交。
+    - cron: "8,38 * * * *"
       timezone: "Asia/Taipei"
   workflow_dispatch:          # 支持在 Actions 页面手动触发
   push:
@@ -20,11 +24,14 @@ permissions:
 
 concurrency:
   group: render-profile
-  cancel-in-progress: true
+  cancel-in-progress: false   # 排队而非取消，避免完整渲染被自检打断
 
 jobs:
   render:
     runs-on: ubuntu-latest
+    env:
+      # 只有高频自检那条 cron 走轻量模式，其余触发方式都完整渲染
+      THEME_ONLY: ${{ github.event.schedule == '8,38 * * * *' }}
     steps:
       - uses: actions/checkout@v4
 
@@ -39,13 +46,26 @@ jobs:
       - name: Render SVGs
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: python scripts/render.py
+        run: |
+          if [ "$THEME_ONLY" = "true" ]; then
+            python scripts/render.py --theme-only
+          else
+            python scripts/render.py
+          fi
 
-      # 仅在 SVG 有变化时提交；GITHUB_TOKEN 的提交不会再次触发工作流，不会死循环
+      # 仅在有变化时提交；GITHUB_TOKEN 的提交不会再次触发工作流，不会死循环。
+      # 推送前先 rebase，避免与「Clear Git History」的强推或并发提交冲突导致推送失败。
       - name: Commit changes
         run: |
           git config user.name  "github-actions[bot]"
           git config user.email "41898283+github-actions[bot]@users.noreply.github.com"
           git add assets/svg README.md
-          git diff --cached --quiet || git commit -m "chore: update profile SVGs"
-          git push
+          if git diff --cached --quiet; then
+            echo "No changes."; exit 0
+          fi
+          git commit -m "chore: update profile SVGs"
+          for i in 1 2 3; do
+            git pull --rebase origin main && git push && exit 0
+            sleep 5
+          done
+          exit 1

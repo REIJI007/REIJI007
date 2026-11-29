@@ -13,6 +13,7 @@ GitHub README 会过滤所有 CSS / font 标签，无法指定字体。
 用法:
   python scripts/render.py            # 渲染全部（需要环境变量 GITHUB_TOKEN 才会更新 stats）
   python scripts/render.py --mock     # 用假数据渲染 stats，本地预览用
+  python scripts/render.py --theme-only  # 只按台北时间切换 README 引用的卡片
 """
 import base64, io, json, math, os, sys, datetime, urllib.request
 from zoneinfo import ZoneInfo
@@ -852,7 +853,25 @@ def load_stats():
         return dict(stars=0, commits=0, contrib=0, followers=0,
                     weeks=[[(0, d) for d in range(7)] for _ in range(53)])
 
+def switch_theme():
+    """只按台北时间切换 README 引用的卡片；幂等，主题未变时不改文件"""
+    readme_path = ROOT / "README.md"
+    readme = readme_path.read_text(encoding="utf-8")
+    previous_asset = "card-dark.svg" if CURRENT_THEME == "light" else "card-light.svg"
+    current_asset = f"card-{CURRENT_THEME}.svg"
+    if previous_asset in readme:
+        readme_path.write_text(
+            readme.replace(previous_asset, current_asset, 1), encoding="utf-8"
+        )
+    elif current_asset not in readme:
+        raise RuntimeError("README does not contain the expected theme card reference")
+    print(f"Taipei time: {NOW:%Y-%m-%d %H:%M}; active theme: {CURRENT_THEME}")
+
 def main():
+    # --theme-only：不取数、不重渲染，只切换 README 引用（供高频定时自检使用）
+    if "--theme-only" in sys.argv:
+        switch_theme()
+        return
     stats = load_stats()
     today = TODAY.isoformat()
     cards = {}
@@ -869,18 +888,7 @@ def main():
         write(f"card-{mode}.svg", cards[mode])
 
     # README is static HTML, so switch the referenced asset rather than relying on JS.
-    readme_path = ROOT / "README.md"
-    readme = readme_path.read_text(encoding="utf-8")
-    previous_asset = "card-dark.svg" if CURRENT_THEME == "light" else "card-light.svg"
-    current_asset = f"card-{CURRENT_THEME}.svg"
-    if previous_asset in readme:
-        readme_path.write_text(
-            readme.replace(previous_asset, current_asset, 1), encoding="utf-8"
-        )
-    elif current_asset not in readme:
-        raise RuntimeError("README does not contain the expected theme card reference")
-
-    print(f"Taipei time: {NOW:%Y-%m-%d %H:%M}; active theme: {CURRENT_THEME}")
+    switch_theme()
 
 if __name__ == "__main__":
     main()
