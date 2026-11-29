@@ -119,7 +119,7 @@ ANIM_CSS = (
     "55%{transform:translateY(-2px) skewX(10deg)}80%{opacity:.5}"
     "100%{transform:translateY(-7px) skewX(-8deg);opacity:0}}"
     # 樱花花瓣：低饱和花色、细描边，随风缓慢旋转飘落（见 petals()）
-    ".petal{transform-box:fill-box;transform-origin:50% 50%;animation:var(--a) var(--d) linear var(--l) infinite;opacity:0}"
+    ".petal{pointer-events:none}"
     # 热力图：活跃格子各自闪烁（越活跃越亮），外圈光晕起伏；最活跃的日子偶尔亮起四角星芒
     ".spark{animation:twinkle var(--d) ease-in-out var(--l) infinite;opacity:0}"
     "@keyframes twinkle{0%,100%{opacity:0}50%{opacity:var(--o)}}"
@@ -143,7 +143,7 @@ ANIM_CSS = (
     "@media (prefers-reduced-motion:reduce){.ltr{animation:none}}"
     "@media (prefers-reduced-motion:reduce){.suits-drift,.suit-wave{animation:none!important;filter:none}"
     ".flame,.glow,.ambient,.bird,.mote,.window,.steam,.parasol,.petal,.spark,.halo,.glint{animation:none}"
-    ".mote,.petal,.spark,.halo,.glint{opacity:0}}"
+    ".mote,.spark,.halo,.glint{opacity:0}}"
 )
 
 def motes(c, H):
@@ -171,9 +171,9 @@ def motes(c, H):
     return out
 
 def petals(c, H):
-    """樱花花瓣飘落：每片拥有多段独立随机轨迹与运动状态，长周期内不沿用上一段路径"""
+    """樱花花瓣：SMIL 原生动画；每片使用独立贝塞尔风路与翻滚节奏，并保留静态可见兜底"""
     import random
-    # 每次完整渲染重新生成轨迹；主题色参与种子，四种卡片不会共用同一组路径。
+    # 每次完整渲染重新抽样；各主题使用不同种子，避免四版卡片复制同一组运动。
     seed = int(NOW.timestamp() * 1000) + sum(ord(ch) for ch in c["bg"]) * 100003
     rnd = random.Random(seed)
     petal_fill = "#A96672"
@@ -190,98 +190,69 @@ def petals(c, H):
         f'stroke="{petal_highlight}" stroke-opacity=".36" stroke-width=".42" stroke-linecap="round"/>'
     )
 
-    out = "<style>"
+    out = []
     count = 20
-    # 每片花瓣在一个长动画周期内经历三段互不相连的飘落；
-    # 每段的起点、风路、垂直速度、翻滚角度和扁转状态均独立生成。
-    segments = ((0, 27), (35, 62), (70, 97))
-    easings = (
-        "cubic-bezier(.22,.61,.36,1)",
-        "cubic-bezier(.4,0,.2,1)",
-        "cubic-bezier(.55,.05,.35,.95)",
-        "linear",
-    )
-
-    def transform(x, y, angle, sx, sy):
-        return f"translate({x:.1f}px,{y:.1f}px) rotate({angle:.1f}deg) scale({sx:.2f},{sy:.2f})"
-
     for i in range(count):
-        # 花瓣自身的大小、透明度、播放相位和周期均不相同。
-        scale = rnd.uniform(.58, .9)
-        duration = rnd.uniform(78, 118)
-        delay = -rnd.uniform(0, duration)
-        opacity = rnd.uniform(.22, .36)
-        keyframes = [f"@keyframes petalFall{i}{{"]
+        # 多数花瓣分布在左右两侧；少量穿越中间，减少简介与统计区的遮挡。
+        zone = rnd.random()
+        if zone < .38:
+            x0 = rnd.uniform(28, 178)
+        elif zone < .76:
+            x0 = rnd.uniform(W - 178, W - 28)
+        else:
+            x0 = rnd.uniform(178, W - 178)
+        y0 = rnd.uniform(-12, H - 48)
 
-        for seg_start, seg_end in segments:
-            # 约四分之三的轨迹贴近两侧；其余少量穿过中部。
-            zone_roll = rnd.random()
-            if zone_roll < .38:
-                x_min, x_max = 24, 210
-            elif zone_roll < .76:
-                x_min, x_max = W - 210, W - 24
-            else:
-                x_min, x_max = 210, W - 210
-
-            x0 = rnd.uniform(x_min, x_max)
-            y0 = rnd.uniform(-48, -16)
-            angle = rnd.uniform(-180, 180)
-            sx = rnd.uniform(.62, 1.22)
-            sy = rnd.uniform(.78, 1.12)
-            start_transform = transform(x0, y0, angle, sx * scale, sy * scale)
-            keyframes.append(
-                f"{seg_start}%{{transform:{start_transform};opacity:0}}"
+        # 为当前花瓣独立生成 7 段不规则三次贝塞尔路径。
+        # 每个控制点都有独立横向风偏，避免共用轨道或等速直线下落。
+        path_parts = ["M0,0"]
+        px = 0.0
+        py = 0.0
+        segment_count = 7
+        for j in range(segment_count):
+            dy = (H + 110) / segment_count * rnd.uniform(.78, 1.22)
+            next_y = py + dy
+            next_x = max(-145, min(145, px + rnd.uniform(-58, 58)))
+            c1x = px + rnd.uniform(-62, 62)
+            c2x = next_x + rnd.uniform(-62, 62)
+            c1y = py + dy * rnd.uniform(.18, .42)
+            c2y = py + dy * rnd.uniform(.58, .88)
+            path_parts.append(
+                f"C{c1x:.1f},{c1y:.1f} {c2x:.1f},{c2y:.1f} {next_x:.1f},{next_y:.1f}"
             )
+            px, py = next_x, next_y
+        motion_path = " ".join(path_parts)
 
-            fade_in = seg_start + (seg_end - seg_start) * .09
-            keyframes.append(
-                f"{fade_in:.2f}%{{transform:{start_transform};opacity:{opacity:.2f};"
-                f"animation-timing-function:{rnd.choice(easings)}}}"
-            )
+        duration = rnd.uniform(24, 43)
+        phase = rnd.uniform(0, duration)
+        opacity = rnd.uniform(.22, .34)
+        rotation_duration = duration * rnd.uniform(.52, 1.35)
+        rotation_values = [
+            rnd.uniform(-45, 45),
+            rnd.uniform(-240, 240),
+            rnd.uniform(-480, 480),
+            rnd.uniform(-760, 760),
+            rnd.uniform(-1080, 1080),
+        ]
+        rotation_values = ";".join(f"{v:.1f}" for v in rotation_values)
+        base_rotation = rnd.uniform(-180, 180)
+        angle_mode = rnd.choice(["auto", "auto-reverse", f"{rnd.uniform(-35, 35):.1f}"])
 
-            # 时间节点和空间节点分别随机采样，不再沿固定百分比匀速下落。
-            time_fracs = sorted(rnd.uniform(.16, .84) for _ in range(5))
-            y_fracs = sorted(rnd.uniform(.07, .93) for _ in range(5))
-            x = x0
-            y = y0
-            for t_frac, y_frac in zip(time_fracs, y_fracs):
-                x = max(x_min, min(x_max, x + rnd.uniform(-92, 92)))
-                y = y0 + (H + 82) * y_frac + rnd.uniform(-18, 18)
-                angle += rnd.uniform(-225, 225)
-                sx = rnd.uniform(.52, 1.28)
-                sy = rnd.uniform(.72, 1.18)
-                pct = seg_start + (seg_end - seg_start) * t_frac
-                state_opacity = opacity * rnd.uniform(.78, 1.0)
-                keyframes.append(
-                    f"{pct:.2f}%{{transform:{transform(x, y, angle, sx * scale, sy * scale)};"
-                    f"opacity:{state_opacity:.2f};animation-timing-function:{rnd.choice(easings)}}}"
-                )
-
-            x = max(x_min, min(x_max, x + rnd.uniform(-70, 70)))
-            y = H + rnd.uniform(34, 86)
-            angle += rnd.uniform(-260, 260)
-            sx = rnd.uniform(.55, 1.24)
-            sy = rnd.uniform(.72, 1.16)
-            end_transform = transform(x, y, angle, sx * scale, sy * scale)
-            fade_out = seg_end - (seg_end - seg_start) * .08
-            keyframes.append(
-                f"{fade_out:.2f}%{{transform:{end_transform};opacity:{opacity:.2f}}}"
-            )
-            keyframes.append(
-                f"{seg_end}%{{transform:{end_transform};opacity:0}}"
-            )
-
-        keyframes.append("}")
-        out += "".join(keyframes)
-
-        out += (
-            f'<g class="petal" style="--a:petalFall{i};--d:{duration:.1f}s;'
-            f'--l:{delay:.1f}s;transform-box:fill-box;transform-origin:50% 50%">'
-            f'{shape}</g>'
+        # 静态 opacity 与起始位置是无 SMIL 渲染器的兜底；支持 SMIL 时则独立运动。
+        out.append(
+            f'<g class="petal" transform="translate({x0:.1f} {y0:.1f})" opacity="{opacity:.2f}">'
+            f'{shape}'
+            f'<animateMotion path="{motion_path}" dur="{duration:.2f}s" '
+            f'begin="-{phase:.2f}s" repeatCount="indefinite" rotate="{angle_mode}"/>'
+            f'<animateTransform attributeName="transform" attributeType="XML" type="rotate" '
+            f'additive="sum" values="{rotation_values}" dur="{rotation_duration:.2f}s" '
+            f'begin="-{phase:.2f}s" repeatCount="indefinite"/>'
+            f'<animate attributeName="opacity" values="0;{opacity:.2f};{opacity*.82:.2f};0" '
+            f'keyTimes="0;.12;.84;1" dur="{duration:.2f}s" begin="-{phase:.2f}s" '
+            f'repeatCount="indefinite"/>'
+            f'</g>'
         )
-    return out + "</style>"
-
-# ───────────────────────── 字体子集化 ─────────────────────────
+    return "".join(out) + "\n\n"# ───────────────────────── 字体子集化 ─────────────────────────
 _font_cache: dict = {}
 
 def font_face(text: str, weight: str) -> str:
