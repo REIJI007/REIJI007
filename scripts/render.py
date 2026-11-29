@@ -174,16 +174,19 @@ def petals(c, H):
     """樱花花瓣飘落：低饱和的主题色、柔和轮廓与细腻瓣脉，避免贴纸式粗描边"""
     import random
     rnd = random.Random(1125)
-    # 樱瓣特征：圆润的扇形外缘、顶部浅缺口、向花托收窄；颜色直接取自各主题的花瓣色。
+    # 全主题固定使用用户选定的灰调酒红樱色，描边与高光只做同色系明度变化。
+    petal_fill = "#A96672"
+    petal_outline = "#70434B"
+    petal_highlight = "#E5C6C7"
     shape = (
         f'<path d="M0 8 C-2.9 5.2 -5.7 1.1 -5.7 -3.2 '
         f'C-5.7 -6.3 -3.1 -8 0 -5.7 C3.1 -8 5.7 -6.3 5.7 -3.2 '
-        f'C5.7 1.1 2.9 5.2 0 8 Z" fill="{c["petal"]}" fill-opacity=".82" '
-        f'stroke="{c["accent"]}" stroke-opacity=".24" stroke-width=".42" stroke-linejoin="round"/>'
+        f'C5.7 1.1 2.9 5.2 0 8 Z" fill="{petal_fill}" '
+        f'stroke="{petal_outline}" stroke-opacity=".32" stroke-width=".42" stroke-linejoin="round"/>'
         f'<path d="M0 6.2 C-.45 3.4 .35 .1 0 -5.15" fill="none" '
-        f'stroke="{c["accent"]}" stroke-opacity=".22" stroke-width=".32" stroke-linecap="round"/>'
+        f'stroke="{petal_outline}" stroke-opacity=".28" stroke-width=".32" stroke-linecap="round"/>'
         f'<path d="M-3.4 -3.5 C-3.1 -5.5 -1.8 -6.1 -.55 -5.55" fill="none" '
-        f'stroke="{c["candle"]}" stroke-opacity=".2" stroke-width=".42" stroke-linecap="round"/>'
+        f'stroke="{petal_highlight}" stroke-opacity=".36" stroke-width=".42" stroke-linecap="round"/>'
     )
     fall = lambda name, sw: (
         f"@keyframes {name}{{0%{{transform:translate(0,0) rotate(0);opacity:0}}6%{{opacity:var(--o)}}"
