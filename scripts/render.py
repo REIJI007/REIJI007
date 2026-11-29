@@ -5,9 +5,9 @@ REIJI007 主页文字渲染器
 GitHub README 会过滤所有 CSS / font 标签，无法指定字体。
 因此把所有文字用「霞鹜文楷 LXGW WenKai」排成 SVG：
   - 每个 SVG 只嵌入实际用到的字形（WOFF2 子集，base64 内联），体积约几十 KB
-  - 全部文字拼成一张自带底色的卡片，输出 light / dark 两版；
-    README 引用 card-light.svg 或 card-dark.svg；本脚本按 Asia/Taipei 当前时间更新引用
-    （06:00–17:59 为 light，18:00–05:59 为 dark；昼夜意象随主题固定）
+  - 全部文字拼成一张自带底色的卡片，输出 dawn / light / dusk / dark 四版；
+    README 引用其中一张；本脚本按 Asia/Taipei 当前时间更新引用
+    （05–06 黎明、07–16 白天、17–18 黄昏、19–04 夜晚；黎明 / 白天用日间意象，黄昏 / 夜晚点亮烛台）
   - stats 卡片通过 GitHub GraphQL 实时取数（Actions 中运行，每日更新）
 
 用法:
@@ -29,8 +29,17 @@ W = 830  # README 内容区宽度，SVG 以 width=100% 自适应缩放
 NOW = datetime.datetime.now(ZoneInfo("Asia/Taipei"))
 TODAY = NOW.date()
 # The profile is a single shared page: everyone sees the same Taipei-time theme.
-# 06:00–17:59 is light; 18:00–05:59 is dark.
-CURRENT_THEME = "light" if 6 <= NOW.hour < 18 else "dark"
+# 四档：05–06 黎明 dawn / 07–16 白天 light / 17–18 黄昏 dusk / 19–04 夜晚 dark
+def theme_at(hour):
+    if 5 <= hour < 7:
+        return "dawn"
+    if 7 <= hour < 17:
+        return "light"
+    if 17 <= hour < 19:
+        return "dusk"
+    return "dark"
+
+CURRENT_THEME = theme_at(NOW.hour)
 
 # ───────────────────────── 配色（取自顶部插画）─────────────────────────
 # 米白羊皮纸 / 深棕墨 / 酒红玫瑰 / 古金雕花 / 深蓝裙装
@@ -44,6 +53,18 @@ THEMES = {
         ink="#ecdfcd", sub="#b3a08d", accent="#d08a8e", gold="#c9a46a",
         deep="#7a2e33", petal="#e8b9bb", candle="#efe3cf", bg="#15110f", suits=".105", window=".22", lit=True, mote="#f2b866", sheen="#e39a3c", suit_glow="#ffd27a",
         heat=["#2a221e", "#4a3229", "#7a3f38", "#b0625a", "#e0a0a0"],
+    ),
+    # 黎明：天光初亮的玫瑰灰粉，仍是白天意象（阳伞、光尘），纸面更柔
+    "dawn": dict(
+        ink="#3d2a2e", sub="#7e6267", accent="#9b4556", gold="#ad8658",
+        deep="#5e2030", petal="#e2aab3", candle="#f6ebe6", bg="#f8eeec", suits=".11", window=".24", lit=False, mote="#d39478", sheen="#fff0e6", suit_glow="#e6a283",
+        heat=["#efe0de", "#e6c1bc", "#d4938e", "#ad5861", "#7c2e3e"],
+    ),
+    # 黄昏：暮色里的梅子紫，烛台已点亮（夜晚意象），金色偏暖
+    "dusk": dict(
+        ink="#f1e2d6", sub="#c2aa9e", accent="#e39c90", gold="#d6aa6c",
+        deep="#8a3a3a", petal="#f0c0b8", candle="#f3e5d1", bg="#2a1e25", suits=".11", window=".24", lit=True, mote="#f6aa6c", sheen="#f0a050", suit_glow="#ffc27a",
+        heat=["#3b2c33", "#5b3a3f", "#8b4a46", "#c2715f", "#f2b2a2"],
     ),
 }
 
@@ -116,9 +137,12 @@ ANIM_CSS = (
     ".ltr:hover,.hop:hover{animation:pop .5s ease-out;transform:translateY(-6px) scale(1.12)}"
     ".hop{transform-box:fill-box;transform-origin:50% 100%;transition:transform .25s}"
     "@keyframes pop{0%{transform:translateY(0)}40%{transform:translateY(-16px) scale(1.18)}100%{transform:translateY(-6px) scale(1.12)}}"
+    # 烛台环境光：比火苗慢得多的明暗起伏
+    ".ambient{animation:ambient 4.8s ease-in-out infinite}"
+    "@keyframes ambient{0%,100%{opacity:.65}50%{opacity:1}}"
     "@media (prefers-reduced-motion:reduce){.ltr{animation:none}}"
     "@media (prefers-reduced-motion:reduce){.suits-drift,.suit-wave{animation:none!important;filter:none}"
-    ".flame,.glow,.bird,.mote,.window,.steam,.parasol,.petal,.spark,.halo,.glint{animation:none}"
+    ".flame,.glow,.ambient,.bird,.mote,.window,.steam,.parasol,.petal,.spark,.halo,.glint{animation:none}"
     ".mote,.petal,.spark,.halo,.glint{opacity:0}}"
 )
 
@@ -300,7 +324,11 @@ def icon_candelabra(c):
     """三枝烛台：卷曲烛臂 + 蜡烛；白天熄灭（只有烛芯），夜晚点亮（火苗摇曳 + 光晕）"""
     st = f'stroke="{c["gold"]}" stroke-width="1.3" fill="none" stroke-linecap="round"'
     g = ""
-    if c["lit"]:   # 烛光光晕，画在最底层
+    if c["lit"]:   # 烛光光晕，画在最底层；外面再铺一圈很淡的环境光，照亮周围的花色底纹
+        g += ('<defs><radialGradient id="ambient"><stop offset="0" stop-color="#f0b46a" stop-opacity=".16"/>'
+              '<stop offset=".5" stop-color="#f0b46a" stop-opacity=".06"/>'
+              '<stop offset="1" stop-color="#f0b46a" stop-opacity="0"/></radialGradient></defs>'
+              '<ellipse class="ambient" cx="0" cy="-10" rx="190" ry="80" fill="url(#ambient)"/>')
         g += ('<defs><radialGradient id="halo"><stop offset="0" stop-color="#f0b46a" stop-opacity=".55"/>'
               '<stop offset="1" stop-color="#f0b46a" stop-opacity="0"/></radialGradient></defs>'
               '<ellipse class="glow" cx="0" cy="-14" rx="30" ry="20" fill="url(#halo)"/>')
@@ -627,6 +655,81 @@ def calculate_rank(s):
     index = next((i for i, threshold in enumerate(thresholds) if top_percentile <= threshold), 8)
     return levels[index], max(0, min(100, top_percentile))
 
+SUITS = {   # 四种扑克牌花色（以 (0,0) 为中心，约 ±18px），底纹与统计区共用
+    "spade": ('<path d="M0 -18 C-5 -11 -15 -4 -15 3 C-15 10 -7 13 0 6 '
+              'C7 13 15 10 15 3 C15 -4 5 -11 0 -18 Z"/>'
+              '<path d="M-3 5 L-6 17 H6 L3 5 Z"/>'),
+    "heart": '<path d="M0 16 C-4 12 -17 3 -17 -7 C-17 -17 -4 -20 0 -9 C4 -20 17 -17 17 -7 C17 3 4 12 0 16 Z"/>',
+    "club": ('<path d="M0 -17 C-5 -17 -8 -13 -8 -8 C-8 -5 -6 -3 -4 -2 '
+             'C-11 -6 -17 -1 -17 5 C-17 12 -8 15 -2 8 L-4 18 H4 L2 8 '
+             'C8 15 17 12 17 5 C17 -1 11 -6 4 -2 C6 -3 8 -5 8 -8 '
+             'C8 -13 5 -17 0 -17 Z"/>'),
+    "diamond": '<path d="M0 -19 L15 0 L0 19 L-15 0 Z"/>',
+}
+
+def heat_cell(cx, cy, cell, level):
+    """
+    热力图格子的路径：0–3 档是扑克牌「方块」菱形（略瘦长，与花色底纹一致）；
+    最活跃的第 4 档换成「红心」，让高光日子一眼可辨。
+    """
+    if level == 4:
+        k = cell / 34 * 1.25
+        pts = [(0, 16), (-4, 12), (-17, 3), (-17, -7), (-17, -17), (-4, -20), (0, -9),
+               (4, -20), (17, -17), (17, -7), (17, 3), (4, 12), (0, 16)]
+        p = [(cx + x * k, cy + (y + 2) * k) for x, y in pts]
+        f = lambda q: f"{q[0]:.2f} {q[1]:.2f}"
+        return (f"M{f(p[0])} C{f(p[1])} {f(p[2])} {f(p[3])} C{f(p[4])} {f(p[5])} {f(p[6])} "
+                f"C{f(p[7])} {f(p[8])} {f(p[9])} C{f(p[10])} {f(p[11])} {f(p[12])} Z")
+    hx, hy = cell * .5, cell * .64
+    return (f"M{cx:.2f} {cy - hy:.2f} L{cx + hx:.2f} {cy:.2f} "
+            f"L{cx:.2f} {cy + hy:.2f} L{cx - hx:.2f} {cy:.2f} Z")
+
+def rank_medallion(cx, cy, r, progress, c):
+    """
+    等级徽章：怀表式外圈（细双环 + 24 颗刻度珠，12 点方向一枚菱形宝石）
+    + 进度弧 + 底部向两侧环抱的月桂枝，枝底系一枚酒红蝴蝶结。
+    """
+    g, out = c["gold"], ""
+    circ = 2 * math.pi * r
+    dash = circ * progress / 100
+    out += (f'<circle cx="{cx}" cy="{cy}" r="{r + 7}" fill="none" stroke="{g}" stroke-width=".8" opacity=".55"/>'
+            f'<circle cx="{cx}" cy="{cy}" r="{r - 7}" fill="none" stroke="{g}" stroke-width=".6" opacity=".45"/>'
+            f'<circle cx="{cx}" cy="{cy}" r="{r}" fill="none" stroke="{g}" stroke-width="3" opacity=".18"/>'
+            f'<circle cx="{cx}" cy="{cy}" r="{r}" fill="none" stroke="{g}" stroke-width="3.5" stroke-linecap="round" '
+            f'stroke-dasharray="{dash:.1f} {circ:.1f}" transform="rotate(-90 {cx} {cy})"/>')
+    for k in range(24):   # 刻度珠：每 3 颗一枚大珠，像表盘的时标
+        if k == 0:
+            continue
+        a = math.radians(k * 15 - 90)
+        rr = 1.5 if k % 3 == 0 else .8
+        out += f'<circle cx="{cx + (r + 7) * math.cos(a):.1f}" cy="{cy + (r + 7) * math.sin(a):.1f}" r="{rr}" fill="{g}"/>'
+    top = cy - r - 7
+    out += (f'<path d="M{cx} {top - 6} L{cx + 4.5} {top} L{cx} {top + 6} L{cx - 4.5} {top} Z" '
+            f'fill="{c["accent"]}" stroke="{g}" stroke-width=".9"/>')
+    # 月桂枝：沿 r+15 的圆弧从 6 点方向向两侧生长到约 2 点 / 10 点，叶片逐渐变小
+    R = r + 15
+    for sgn in (1, -1):
+        d = ""
+        for i in range(31):
+            a = math.radians(90 - sgn * i * 4)          # 从正下方出发
+            x, y = cx + R * math.cos(a), cy + R * math.sin(a)
+            d += f'{"M" if i == 0 else "L"}{x:.1f} {y:.1f} '
+        out += f'<path d="{d}" fill="none" stroke="{g}" stroke-width="1" stroke-linecap="round"/>'
+        for i in range(2, 30, 3):
+            t = math.radians(90 - sgn * i * 4)
+            x, y = cx + R * math.cos(t), cy + R * math.sin(t)
+            tang = math.degrees(t) - 90 * sgn            # 枝条生长方向（切线）
+            sz = 1 - i / 42
+            for side in (1, -1):                         # 每节一对叶：外侧 + 内侧
+                out += (f'<path d="M0 0 C2.2 -2.6 7 -3 9.5 0 C7 3 2.2 2.6 0 0 Z" fill="{g}" opacity=".85" '
+                        f'transform="translate({x:.1f} {y:.1f}) rotate({tang + side * 38:.0f}) scale({sz:.2f})"/>')
+    by = cy + R
+    bow = ('<path d="M0 0 C-7 -5 -8 4 0 0 Z M0 0 C7 -5 8 4 0 0 Z" fill="{a}"/>'
+           '<path d="M0 0 L-3 7 M0 0 L3 7" stroke="{a}" stroke-width="1.1" stroke-linecap="round"/>'
+           '<circle r="1.3" fill="{d}"/>').format(a=c["accent"], d=c["deep"])
+    out += f'<g transform="translate({cx} {by}) scale(1.5)">{bow}</g>'
+    return out
+
 def render_stats(c, s, today):
     # 评级所需字段齐全时才显示等级，避免旧缓存被误判为低等级。
     rank_ready = s.get("rank_ready") and all(k in s for k in ("prs", "issues", "reviews", "stars", "followers", "commits"))
@@ -638,19 +741,13 @@ def render_stats(c, s, today):
         rank, rank_label, progress = "—", "DATA PENDING", 0
 
     body = section_label(W/2, 30, "GitHub Statistics", c)
-    # 左侧等级徽章：圆环代表反向百分位，数值越小评级越高。
+    # 左侧等级徽章：月桂枝环抱的怀表式徽章；进度弧代表反向百分位，数值越小评级越高。
     cx, cy, radius = 112, 143, 49
-    circumference = 2 * math.pi * radius
-    dash = circumference * progress / 100
-    body += (f'<circle cx="{cx}" cy="{cy}" r="{radius}" fill="none" stroke="{c["gold"]}" '
-             f'stroke-width="3" opacity=".2"/>'
-             f'<circle cx="{cx}" cy="{cy}" r="{radius}" fill="none" stroke="{c["gold"]}" '
-             f'stroke-width="3.5" stroke-linecap="round" stroke-dasharray="{dash:.1f} {circumference:.1f}" '
-             f'transform="rotate(-90 {cx} {cy})"/>')
+    body += rank_medallion(cx, cy, radius, progress, c)
     body += text(cx, 78, "PROFILE RANK", 12, c["sub"], spacing=2)
     body += text(cx, 158, rank, 48, c["ink"], "m")
-    body += text(cx, 218, rank_label, 13, c["gold"], "m", spacing=1)
-    body += text(cx, 238, "MODEL ESTIMATE · NOT OFFICIAL", 8, c["sub"], spacing=.4, opacity=.8)
+    body += text(cx, 232, rank_label, 13, c["gold"], "m", spacing=1)
+    body += text(cx, 250, "MODEL ESTIMATE · NOT OFFICIAL", 8, c["sub"], spacing=.4, opacity=.8)
 
     # 右侧三列 × 三行，避免单行塞入过多数据。
     items = [
@@ -665,6 +762,11 @@ def render_stats(c, s, today):
         (f'{s.get("current_streak", 0)}d', "Current Streak", "连续贡献"),
     ]
     xs, row_ys = [315, 500, 685], [91, 160, 229]
+    # 三列之间用竖向卷草纹分隔（与边框同一单元），中段嵌一枚扑克牌花色
+    for sx, suit in ((407.5, "spade"), (592.5, "club")):
+        body += (f'<g transform="translate({sx + 0} 62) rotate(90)" opacity=".42">{vine_band(186)}</g>'
+                 f'<circle cx="{sx}" cy="155" r="9" fill="{c["bg"]}"/>'
+                 f'<g transform="translate({sx} 155) scale(.42)" fill="{c["accent"]}">{SUITS[suit]}</g>')
     nums = labels = ""
     for i, (value, label, sub) in enumerate(items):
         row, col = divmod(i, 3)
@@ -675,9 +777,12 @@ def render_stats(c, s, today):
         nums += value
         labels += label + sub
 
-    # 贡献热力图：53 周 × 7 天，圆角小方块。
-    cell, gap = 11, 3.6
-    gw = len(s["weeks"]) * (cell + gap) - gap
+    # 贡献热力图：53 周 × 7 天。格子是扑克牌「方块」菱形，最活跃一档换成「红心」；
+    # 总宽限制在 720 内，左右与边框藤蔓留出呼吸空间（周数为 54 时自动缩小格子，不再越界）。
+    pitch = min(14.6, (720 + 3.6) / len(s["weeks"]))
+    cell = pitch * 11 / 14.6
+    gap = pitch - cell
+    gw = len(s["weeks"]) * pitch - gap
     x0, y0 = (W - gw) / 2, 278
     lv = levels(s["weeks"])
     import random
@@ -690,16 +795,16 @@ def render_stats(c, s, today):
         for n, wd in week:
             x, y = x0 + wi*(cell+gap), y0 + wd*(cell+gap)
             l = lv(n)
-            cells += (f'<rect x="{x:.1f}" y="{y:.1f}" width="{cell}" height="{cell}" rx="2.5" '
-                      f'fill="{c["heat"][l]}"/>')
+            cx, cy = x + cell/2, y + cell/2
+            shape = heat_cell(cx, cy, cell, l)
+            cells += f'<path d="{shape}" fill="{c["heat"][l]}"/>'
             if l == 0:
                 continue
             dur = rnd.uniform(1.8, 3.6)
             st = f'--d:{dur:.1f}s;--l:{-rnd.uniform(0, dur):.1f}s'
-            cx, cy = x + cell/2, y + cell/2
             halos += (f'<circle class="halo" cx="{cx:.1f}" cy="{cy:.1f}" r="{cell*1.1:.1f}" fill="url(#heatglow)" '
                       f'style="{st};--o:{HALO_O[l]}"/>')
-            sparks += (f'<rect class="spark" x="{x:.1f}" y="{y:.1f}" width="{cell}" height="{cell}" rx="2.5" '
+            sparks += (f'<path class="spark" d="{shape}" '
                        f'fill="#fff6e0" style="{st};--o:{SPARK_O[l]}"/>')
             hot.append((cx, cy, l))
     top = max((l for _, _, l in hot), default=0)
@@ -728,15 +833,7 @@ def part(height, body, texts, title):
 def playing_card_pattern(c):
     """四种扑克牌花色组成的连续底纹：黑桃、红心、梅花、方块。"""
     g = c["gold"]
-    spade = ('<path d="M0 -18 C-5 -11 -15 -4 -15 3 C-15 10 -7 13 0 6 '
-             'C7 13 15 10 15 3 C15 -4 5 -11 0 -18 Z"/>'
-             '<path d="M-3 5 L-6 17 H6 L3 5 Z"/>')
-    heart = '<path d="M0 16 C-4 12 -17 3 -17 -7 C-17 -17 -4 -20 0 -9 C4 -20 17 -17 17 -7 C17 3 4 12 0 16 Z"/>'
-    club = ('<path d="M0 -17 C-5 -17 -8 -13 -8 -8 C-8 -5 -6 -3 -4 -2 '
-            'C-11 -6 -17 -1 -17 5 C-17 12 -8 15 -2 8 L-4 18 H4 L2 8 '
-            'C8 15 17 12 17 5 C17 -1 11 -6 4 -2 C6 -3 8 -5 8 -8 '
-            'C8 -13 5 -17 0 -17 Z"/>')
-    diamond = '<path d="M0 -19 L15 0 L0 19 L-15 0 Z"/>'
+    spade, heart, club, diamond = (SUITS[k] for k in ("spade", "heart", "club", "diamond"))
     icons = [
         (35, 35, spade), (105, 35, heart),
         (35, 105, club), (105, 105, diamond),
@@ -833,6 +930,59 @@ def edge_ornament(H, c):
             out += f'<g transform="{tf(LI, LS)}">{lace(L - 2 * LS, c)}</g>'
     return out
 
+def _png_rgba(w, h, rows):
+    """极简 PNG 编码器（RGBA8，无依赖）：rows 为每行 bytes"""
+    import struct, zlib
+    raw = b"".join(b"\x00" + r for r in rows)
+    chunk = lambda t, d: struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d) & 0xffffffff)
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 6, 0, 0, 0))
+            + chunk(b"IDAT", zlib.compress(raw, 9)) + chunk(b"IEND", b""))
+
+def grain_tile(c, size=128):
+    """
+    可无缝平铺的纸纹颗粒（固定种子，输出可复现）：
+    两层环绕插值的值噪声（纤维 / 斑驳）+ 细颗粒，量化后压缩成 PNG。
+    日间主题是深棕色的纸纤维；夜间主题是极淡的暖白颗粒，像旧丝绒。
+    """
+    import random
+    rnd = random.Random(1129)
+    def lattice(n):
+        return [[rnd.random() for _ in range(n)] for _ in range(n)]
+    layers = [(lattice(8), 8, .55), (lattice(32), 32, .3)]
+    smooth = lambda t: t * t * (3 - 2 * t)
+    def value(x, y):
+        v = 0
+        for g, n, wgt in layers:
+            fx, fy = x * n / size, y * n / size
+            ix, iy = int(fx), int(fy)
+            tx, ty = smooth(fx - ix), smooth(fy - iy)
+            a, b = g[iy % n][ix % n], g[iy % n][(ix + 1) % n]
+            c2, d = g[(iy + 1) % n][ix % n], g[(iy + 1) % n][(ix + 1) % n]
+            v += wgt * ((a * (1 - tx) + b * tx) * (1 - ty) + (c2 * (1 - tx) + d * tx) * ty)
+        return v
+    col = (0xf6, 0xe6, 0xcc) if c["lit"] else (0x5a, 0x3d, 0x2a)
+    peak = 20 if c["lit"] else 24
+    rows = []
+    for y in range(size):
+        r = bytearray()
+        for x in range(size):
+            v = value(x, y) + .25 * rnd.random()             # 0 … ~1.1
+            a = max(0, min(255, int((v - .35) * peak * 1.6)))
+            r += bytes((*col, a // 3 * 3))                    # 量化 alpha，压缩更好
+        rows.append(bytes(r))
+    return base64.b64encode(_png_rgba(size, size, rows)).decode()
+
+def paper_texture(c, H):
+    """纸纹颗粒平铺 + 四周暗角（羊皮纸边缘的岁月感 / 夜里烛光照不到的角落）"""
+    edge, eo = ("#000000", ".38") if c["lit"] else ("#6b4a2e", ".16")
+    return (f'<defs><pattern id="grain" width="128" height="128" patternUnits="userSpaceOnUse">'
+            f'<image width="128" height="128" href="data:image/png;base64,{grain_tile(c)}"/></pattern>'
+            f'<radialGradient id="vignette" cx=".5" cy=".5" r=".72">'
+            f'<stop offset=".62" stop-color="{edge}" stop-opacity="0"/>'
+            f'<stop offset="1" stop-color="{edge}" stop-opacity="{eo}"/></radialGradient></defs>'
+            f'<rect width="{W}" height="{H}" fill="url(#grain)"/>'
+            f'<rect width="{W}" height="{H}" fill="url(#vignette)"/>')
+
 def compose_card(c, parts, pad=48):
     """
     把各片段竖向拼成一张自带底色的卡片。
@@ -854,7 +1004,7 @@ def compose_card(c, parts, pad=48):
              f'<mask id="suits-mask" maskUnits="userSpaceOnUse" mask-type="alpha">'
              f'<rect x="-100" y="-100" width="{W+200}" height="{H+200}" fill="url(#card-suits)"/></mask></defs>'
              f'<rect width="{W}" height="{H}" rx="14" fill="{c["bg"]}"/>'
-             f'<g clip-path="url(#card-clip)">'
+             f'<g clip-path="url(#card-clip)">{paper_texture(c, H)}'
              f'<g class="suits-drift"><rect x="-100" y="-100" width="{W+200}" height="{H+200}" fill="url(#card-suits)" opacity="{c["suits"]}"/>'
              f'<g mask="url(#suits-mask)">'
              f'<circle class="suit-wave wave-a" cx="{W/2}" cy="{H/2}" r="310" stroke="{c["suit_glow"]}" stroke-opacity=".95"/>'
@@ -900,16 +1050,16 @@ def load_stats():
 
 def switch_theme():
     """只按台北时间切换 README 引用的卡片；幂等，主题未变时不改文件"""
+    import re
     readme_path = ROOT / "README.md"
     readme = readme_path.read_text(encoding="utf-8")
-    previous_asset = "card-dark.svg" if CURRENT_THEME == "light" else "card-light.svg"
     current_asset = f"card-{CURRENT_THEME}.svg"
-    if previous_asset in readme:
-        readme_path.write_text(
-            readme.replace(previous_asset, current_asset, 1), encoding="utf-8"
-        )
-    elif current_asset not in readme:
+    pattern = re.compile(r"card-(?:%s)\.svg" % "|".join(THEMES))
+    if not pattern.search(readme):
         raise RuntimeError("README does not contain the expected theme card reference")
+    new = pattern.sub(current_asset, readme, count=1)
+    if new != readme:
+        readme_path.write_text(new, encoding="utf-8")
     print(f"Taipei time: {NOW:%Y-%m-%d %H:%M}; active theme: {CURRENT_THEME}")
 
 def main():
