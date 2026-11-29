@@ -495,9 +495,9 @@ TAGLINE = (
 )
 ABOUT_LABEL = "简介 · About · 紹介"
 ABOUT = (
-    "一个喜欢绘画、作曲、编程的Z世代。",
-    "A Gen Z who loves drawing, composing, and coding.",
-    "絵を描くこと、曲を作ること、コードを書くことが好きなZ世代。",
+    "Z世代，INTP，喜欢绘画、作曲、计算机",
+    "Gen Z, INTP, into drawing, composing, and computers.",
+    "Z世代、INTP。絵を描くこと、作曲、コンピューターが好き。",
 )
 MOTTO = "好きなものを、好きなかたちで。"
 FOOTER = "感谢来访 · Thanks for stopping by · またね。"
