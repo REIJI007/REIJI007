@@ -171,10 +171,10 @@ def motes(c, H):
     return out
 
 def petals(c, H):
-    """樱花花瓣飘落：低饱和的主题色、柔和轮廓与细腻瓣脉，避免贴纸式粗描边"""
+    """樱花花瓣飘落：每片独立随机风路，数量增加但以小尺寸、低透明度和边缘分布控制存在感"""
     import random
-    rnd = random.Random(1125)
-    # 全主题固定使用用户选定的灰调酒红樱色，描边与高光只做同色系明度变化。
+    # 同一天渲染结果可复现，不制造无意义提交；每日改变种子，让轨迹随日期自然变化。
+    rnd = random.Random(TODAY.toordinal() + 1125)
     petal_fill = "#A96672"
     petal_outline = "#70434B"
     petal_highlight = "#E5C6C7"
@@ -188,23 +188,48 @@ def petals(c, H):
         f'<path d="M-3.4 -3.5 C-3.1 -5.5 -1.8 -6.1 -.55 -5.55" fill="none" '
         f'stroke="{petal_highlight}" stroke-opacity=".36" stroke-width=".42" stroke-linecap="round"/>'
     )
-    fall = lambda name, sw: (
-        f"@keyframes {name}{{0%{{transform:translate(0,0) rotate(0);opacity:0}}6%{{opacity:var(--o)}}"
-        f"25%{{transform:translate({28*sw}px,{H*.25:.0f}px) rotate({100*sw}deg)}}"
-        f"50%{{transform:translate({-16*sw}px,{H*.5:.0f}px) rotate({200*sw}deg)}}"
-        f"75%{{transform:translate({24*sw}px,{H*.75:.0f}px) rotate({290*sw}deg)}}92%{{opacity:var(--o)}}"
-        f"100%{{transform:translate(0,{H+40:.0f}px) rotate({380*sw}deg);opacity:0}}}}")
-    out = f"<style>{fall('fallA', 1)}{fall('fallB', -1)}</style>"
-    for i in range(9):
-        x = rnd.uniform(40, W - 40)
-        sc = rnd.uniform(.85, 1.35)
-        dur = rnd.uniform(15, 22)
-        delay = -rnd.uniform(0, dur)
-        opacity = rnd.uniform(.58, .76)
-        anim = rnd.choice(["fallA", "fallB"])
-        out += (f'<g transform="translate({x:.0f} -20) scale({sc:.2f})"><g class="petal" '
-                f'style="--a:{anim};--d:{dur:.1f}s;--l:{delay:.1f}s;--o:{opacity:.2f}">{shape}</g></g>')
-    return out
+
+    out = "<style>"
+    count = 16
+    progress = (0, 16, 34, 53, 72, 89, 100)
+    for i in range(count):
+        # 大多数花瓣靠近卡片两侧，少量穿过中部，避免集中遮挡简介和统计文字。
+        if rnd.random() < .72:
+            x = rnd.uniform(34, 142) if rnd.random() < .5 else rnd.uniform(W - 142, W - 34)
+        else:
+            x = rnd.uniform(142, W - 142)
+
+        # 为每片花瓣生成独立的风偏与旋转累积，不再共用两条固定轨迹。
+        drift = 0.0
+        rotation = rnd.uniform(-35, 35)
+        points = []
+        for j, pct in enumerate(progress):
+            if j:
+                drift = max(-112, min(112, drift + rnd.uniform(-52, 52)))
+                rotation += rnd.uniform(-145, 145)
+            y = H * pct / 100 + (rnd.uniform(-13, 13) if j not in (0, len(progress)-1) else 0)
+            points.append(
+                f'{pct}%{{transform:translate({drift:.1f}px,{y:.1f}px) rotate({rotation:.1f}deg)}}'
+            )
+        opacity = rnd.uniform(.28, .43)
+        keyframes = (
+            f'@keyframes petalFall{i}{{0%{{transform:translate(0,0) rotate({rotation:.1f}deg);opacity:0}}'
+            f'6%{{opacity:{opacity:.2f}}}'
+            + ''.join(points[1:-1])
+            + f'94%{{opacity:{opacity:.2f}}}'
+            + f'100%{{transform:translate({drift:.1f}px,{H+48:.0f}px) rotate({rotation+180:.1f}deg);opacity:0}}}}'
+        )
+        out += keyframes
+
+        scale = rnd.uniform(.62, .98)
+        duration = rnd.uniform(18, 29)
+        delay = -rnd.uniform(0, duration)
+        out += (
+            f'<g transform="translate({x:.1f} -20) scale({scale:.2f})"><g class="petal" '
+            f'style="--a:petalFall{i};--d:{duration:.1f}s;--l:{delay:.1f}s">'
+            f'{shape}</g></g>'
+        )
+    return out + "</style>"
 
 # ───────────────────────── 字体子集化 ─────────────────────────
 _font_cache: dict = {}
