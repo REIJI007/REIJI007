@@ -171,88 +171,79 @@ def motes(c, H):
     return out
 
 def petals(c, H):
-    """樱花花瓣：SMIL 原生动画；每片使用独立贝塞尔风路与翻滚节奏，并保留静态可见兜底"""
+    """樱花花瓣从卡片顶部向下飘落：每片拥有独立随机风路与翻转动作，使用完全不透明的指定色"""
     import random
-    # 每次完整渲染重新抽样；各主题使用不同种子，避免四版卡片复制同一组运动。
+
+    # 每次完整渲染重新抽样；主题色参与种子，四种卡片不会共用同一组运动。
     seed = int(NOW.timestamp() * 1000) + sum(ord(ch) for ch in c["bg"]) * 100003
     rnd = random.Random(seed)
+
+    # 纯色实心花瓣：不使用透明度、渐淡、半透明描边或高光叠色。
     petal_fill = "#A96672"
-    petal_outline = "#70434B"
-    petal_highlight = "#E5C6C7"
     shape = (
         f'<path d="M0 8 C-2.9 5.2 -5.7 1.1 -5.7 -3.2 '
         f'C-5.7 -6.3 -3.1 -8 0 -5.7 C3.1 -8 5.7 -6.3 5.7 -3.2 '
-        f'C5.7 1.1 2.9 5.2 0 8 Z" fill="{petal_fill}" '
-        f'stroke="{petal_outline}" stroke-opacity=".32" stroke-width=".42" stroke-linejoin="round"/>'
-        f'<path d="M0 6.2 C-.45 3.4 .35 .1 0 -5.15" fill="none" '
-        f'stroke="{petal_outline}" stroke-opacity=".28" stroke-width=".32" stroke-linecap="round"/>'
-        f'<path d="M-3.4 -3.5 C-3.1 -5.5 -1.8 -6.1 -.55 -5.55" fill="none" '
-        f'stroke="{petal_highlight}" stroke-opacity=".36" stroke-width=".42" stroke-linecap="round"/>'
+        f'C5.7 1.1 2.9 5.2 0 8 Z" fill="{petal_fill}" stroke="none"/>'
     )
 
     out = []
     count = 20
+    segment_count = 7
     for i in range(count):
-        # 多数花瓣分布在左右两侧；少量穿越中间，减少简介与统计区的遮挡。
+        # 花瓣主要从卡片两侧进入，少量从中部进入，避免持续压住正文。
         zone = rnd.random()
         if zone < .38:
-            x0 = rnd.uniform(28, 178)
+            x0 = rnd.uniform(28, 172)
         elif zone < .76:
-            x0 = rnd.uniform(W - 178, W - 28)
+            x0 = rnd.uniform(W - 172, W - 28)
         else:
-            x0 = rnd.uniform(178, W - 178)
-        y0 = rnd.uniform(-12, H - 48)
+            x0 = rnd.uniform(172, W - 172)
 
-        # 为当前花瓣独立生成 7 段不规则三次贝塞尔路径。
-        # 每个控制点都有独立横向风偏，避免共用轨道或等速直线下落。
+        # 所有轨迹都从卡片顶部上方开始，确保运动方向始终是上 -> 下。
+        y0 = -30
+
+        # 每片独立生成 7 段三次贝塞尔风路；控制点的 y 始终递增，
+        # 横向控制点、漂移幅度和每段速度节奏分别随机。
         path_parts = ["M0,0"]
         px = 0.0
         py = 0.0
-        segment_count = 7
-        for j in range(segment_count):
-            dy = (H + 110) / segment_count * rnd.uniform(.78, 1.22)
+        for _ in range(segment_count):
+            dy = ((H + 100) / segment_count) * rnd.uniform(.82, 1.18)
             next_y = py + dy
-            next_x = max(-145, min(145, px + rnd.uniform(-58, 58)))
-            c1x = px + rnd.uniform(-62, 62)
-            c2x = next_x + rnd.uniform(-62, 62)
-            c1y = py + dy * rnd.uniform(.18, .42)
-            c2y = py + dy * rnd.uniform(.58, .88)
+            next_x = max(-145, min(145, px + rnd.uniform(-68, 68)))
+            c1x = px + rnd.uniform(-76, 76)
+            c2x = next_x + rnd.uniform(-76, 76)
+            c1y = py + dy * rnd.uniform(.14, .43)
+            c2y = py + dy * rnd.uniform(.57, .9)
             path_parts.append(
                 f"C{c1x:.1f},{c1y:.1f} {c2x:.1f},{c2y:.1f} {next_x:.1f},{next_y:.1f}"
             )
             px, py = next_x, next_y
         motion_path = " ".join(path_parts)
 
-        duration = rnd.uniform(24, 43)
+        # 速度、播放相位、旋转周期和翻转角度全部按花瓣独立抽样。
+        duration = rnd.uniform(20, 38)
         phase = rnd.uniform(0, duration)
-        opacity = rnd.uniform(.22, .34)
-        rotation_duration = duration * rnd.uniform(.52, 1.35)
-        rotation_values = [
-            rnd.uniform(-45, 45),
-            rnd.uniform(-240, 240),
-            rnd.uniform(-480, 480),
-            rnd.uniform(-760, 760),
-            rnd.uniform(-1080, 1080),
-        ]
-        rotation_values = ";".join(f"{v:.1f}" for v in rotation_values)
-        base_rotation = rnd.uniform(-180, 180)
-        angle_mode = rnd.choice(["auto", "auto-reverse", f"{rnd.uniform(-35, 35):.1f}"])
+        rotation_duration = duration * rnd.uniform(.48, 1.42)
+        rotation_values = ";".join(
+            f"{rnd.uniform(-1080, 1080):.1f}" for _ in range(6)
+        )
+        rotation_mode = rnd.choice(("auto", "auto-reverse"))
 
-        # 静态 opacity 与起始位置是无 SMIL 渲染器的兜底；支持 SMIL 时则独立运动。
+        # 不设置 opacity 属性，也不添加 opacity 动画；花瓣始终以 #A96672 实心显示。
         out.append(
-            f'<g class="petal" transform="translate({x0:.1f} {y0:.1f})" opacity="{opacity:.2f}">'
+            f'<g class="petal" transform="translate({x0:.1f} {y0})">'
             f'{shape}'
             f'<animateMotion path="{motion_path}" dur="{duration:.2f}s" '
-            f'begin="-{phase:.2f}s" repeatCount="indefinite" rotate="{angle_mode}"/>'
+            f'begin="-{phase:.2f}s" repeatCount="indefinite" rotate="{rotation_mode}"/>'
             f'<animateTransform attributeName="transform" attributeType="XML" type="rotate" '
             f'additive="sum" values="{rotation_values}" dur="{rotation_duration:.2f}s" '
             f'begin="-{phase:.2f}s" repeatCount="indefinite"/>'
-            f'<animate attributeName="opacity" values="0;{opacity:.2f};{opacity*.82:.2f};0" '
-            f'keyTimes="0;.12;.84;1" dur="{duration:.2f}s" begin="-{phase:.2f}s" '
-            f'repeatCount="indefinite"/>'
             f'</g>'
         )
-    return "".join(out) + "\n\n"# ───────────────────────── 字体子集化 ─────────────────────────
+    return "".join(out) + "\n\n"
+
+# ───────────────────────── 字体子集化 ─────────────────────────
 _font_cache: dict = {}
 
 def font_face(text: str, weight: str) -> str:
