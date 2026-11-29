@@ -118,7 +118,7 @@ ANIM_CSS = (
     "@keyframes steam{0%{transform:translateY(3px) skewX(0);opacity:0}30%{opacity:.9}"
     "55%{transform:translateY(-2px) skewX(10deg)}80%{opacity:.5}"
     "100%{transform:translateY(-7px) skewX(-8deg);opacity:0}}"
-    # 季节花瓣：边旋转边摇摆着飘落（下落距离随卡片高度，见 petals()）
+    # 樱花花瓣：低饱和花色、细描边，随风缓慢旋转飘落（见 petals()）
     ".petal{transform-box:fill-box;transform-origin:50% 50%;animation:var(--a) var(--d) linear var(--l) infinite;opacity:0}"
     # 热力图：活跃格子各自闪烁（越活跃越亮），外圈光晕起伏；最活跃的日子偶尔亮起四角星芒
     ".spark{animation:twinkle var(--d) ease-in-out var(--l) infinite;opacity:0}"
@@ -171,33 +171,36 @@ def motes(c, H):
     return out
 
 def petals(c, H):
-    """樱花花瓣飘落：全年统一使用带浅缺口的樱瓣轮廓，保留轻盈的旋转与左右摇摆"""
+    """樱花花瓣飘落：低饱和的主题色、柔和轮廓与细腻瓣脉，避免贴纸式粗描边"""
     import random
     rnd = random.Random(1125)
-    # 樱花单片花瓣：宽圆的外缘带浅缺口，向花托收窄；细线表现柔和的瓣脉。
+    # 樱瓣特征：圆润的扇形外缘、顶部浅缺口、向花托收窄；颜色直接取自各主题的花瓣色。
     shape = (
-        f'<path d="M0 7 C-3.7 4.2 -6.2 .2 -5.8 -3.7 '
-        f'C-5.5 -7 -2.7 -8.1 0 -5.8 C2.7 -8.1 5.5 -7 5.8 -3.7 '
-        f'C6.2 .2 3.7 4.2 0 7 Z" fill="{c["petal"]}" '
-        f'stroke="{c["accent"]}" stroke-width=".55"/>'
-        f'<path d="M0 5.2 C.15 2.1 0 -.9 0 -5" fill="none" '
-        f'stroke="{c["accent"]}" stroke-opacity=".42" stroke-width=".45"/>'
+        f'<path d="M0 8 C-2.9 5.2 -5.7 1.1 -5.7 -3.2 '
+        f'C-5.7 -6.3 -3.1 -8 0 -5.7 C3.1 -8 5.7 -6.3 5.7 -3.2 '
+        f'C5.7 1.1 2.9 5.2 0 8 Z" fill="{c["petal"]}" fill-opacity=".82" '
+        f'stroke="{c["accent"]}" stroke-opacity=".24" stroke-width=".42" stroke-linejoin="round"/>'
+        f'<path d="M0 6.2 C-.45 3.4 .35 .1 0 -5.15" fill="none" '
+        f'stroke="{c["accent"]}" stroke-opacity=".22" stroke-width=".32" stroke-linecap="round"/>'
+        f'<path d="M-3.4 -3.5 C-3.1 -5.5 -1.8 -6.1 -.55 -5.55" fill="none" '
+        f'stroke="{c["candle"]}" stroke-opacity=".2" stroke-width=".42" stroke-linecap="round"/>'
     )
     fall = lambda name, sw: (
-        f"@keyframes {name}{{0%{{transform:translate(0,0) rotate(0);opacity:0}}6%{{opacity:.92}}"
+        f"@keyframes {name}{{0%{{transform:translate(0,0) rotate(0);opacity:0}}6%{{opacity:var(--o)}}"
         f"25%{{transform:translate({28*sw}px,{H*.25:.0f}px) rotate({100*sw}deg)}}"
         f"50%{{transform:translate({-16*sw}px,{H*.5:.0f}px) rotate({200*sw}deg)}}"
-        f"75%{{transform:translate({24*sw}px,{H*.75:.0f}px) rotate({290*sw}deg)}}92%{{opacity:.92}}"
+        f"75%{{transform:translate({24*sw}px,{H*.75:.0f}px) rotate({290*sw}deg)}}92%{{opacity:var(--o)}}"
         f"100%{{transform:translate(0,{H+40:.0f}px) rotate({380*sw}deg);opacity:0}}}}")
     out = f"<style>{fall('fallA', 1)}{fall('fallB', -1)}</style>"
-    for i in range(12):
+    for i in range(9):
         x = rnd.uniform(40, W - 40)
-        sc = rnd.uniform(1, 1.7)
-        dur = rnd.uniform(11, 18)
+        sc = rnd.uniform(.85, 1.35)
+        dur = rnd.uniform(15, 22)
         delay = -rnd.uniform(0, dur)
+        opacity = rnd.uniform(.58, .76)
         anim = rnd.choice(["fallA", "fallB"])
         out += (f'<g transform="translate({x:.0f} -20) scale({sc:.2f})"><g class="petal" '
-                f'style="--a:{anim};--d:{dur:.1f}s;--l:{delay:.1f}s">{shape}</g></g>')
+                f'style="--a:{anim};--d:{dur:.1f}s;--l:{delay:.1f}s;--o:{opacity:.2f}">{shape}</g></g>')
     return out
 
 # ───────────────────────── 字体子集化 ─────────────────────────
