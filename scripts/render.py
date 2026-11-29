@@ -171,10 +171,11 @@ def motes(c, H):
     return out
 
 def petals(c, H):
-    """樱花花瓣飘落：每片独立随机风路，数量增加但以小尺寸、低透明度和边缘分布控制存在感"""
+    """樱花花瓣飘落：每片拥有多段独立随机轨迹与运动状态，长周期内不沿用上一段路径"""
     import random
-    # 同一天渲染结果可复现，不制造无意义提交；每日改变种子，让轨迹随日期自然变化。
-    rnd = random.Random(TODAY.toordinal() + 1125)
+    # 每次完整渲染重新生成轨迹；主题色参与种子，四种卡片不会共用同一组路径。
+    seed = int(NOW.timestamp() * 1000) + sum(ord(ch) for ch in c["bg"]) * 100003
+    rnd = random.Random(seed)
     petal_fill = "#A96672"
     petal_outline = "#70434B"
     petal_highlight = "#E5C6C7"
@@ -190,45 +191,93 @@ def petals(c, H):
     )
 
     out = "<style>"
-    count = 16
-    progress = (0, 16, 34, 53, 72, 89, 100)
+    count = 20
+    # 每片花瓣在一个长动画周期内经历三段互不相连的飘落；
+    # 每段的起点、风路、垂直速度、翻滚角度和扁转状态均独立生成。
+    segments = ((0, 27), (35, 62), (70, 97))
+    easings = (
+        "cubic-bezier(.22,.61,.36,1)",
+        "cubic-bezier(.4,0,.2,1)",
+        "cubic-bezier(.55,.05,.35,.95)",
+        "linear",
+    )
+
+    def transform(x, y, angle, sx, sy):
+        return f"translate({x:.1f}px,{y:.1f}px) rotate({angle:.1f}deg) scale({sx:.2f},{sy:.2f})"
+
     for i in range(count):
-        # 大多数花瓣靠近卡片两侧，少量穿过中部，避免集中遮挡简介和统计文字。
-        if rnd.random() < .72:
-            x = rnd.uniform(34, 142) if rnd.random() < .5 else rnd.uniform(W - 142, W - 34)
-        else:
-            x = rnd.uniform(142, W - 142)
-
-        # 为每片花瓣生成独立的风偏与旋转累积，不再共用两条固定轨迹。
-        drift = 0.0
-        start_rotation = rnd.uniform(-35, 35)
-        rotation = start_rotation
-        points = []
-        for j, pct in enumerate(progress):
-            if j:
-                drift = max(-112, min(112, drift + rnd.uniform(-52, 52)))
-                rotation += rnd.uniform(-145, 145)
-            y = H * pct / 100 + (rnd.uniform(-13, 13) if j not in (0, len(progress)-1) else 0)
-            points.append(
-                f'{pct}%{{transform:translate({drift:.1f}px,{y:.1f}px) rotate({rotation:.1f}deg)}}'
-            )
-        opacity = rnd.uniform(.28, .43)
-        keyframes = (
-            f'@keyframes petalFall{i}{{0%{{transform:translate(0,0) rotate({start_rotation:.1f}deg);opacity:0}}'
-            f'6%{{opacity:{opacity:.2f}}}'
-            + ''.join(points[1:-1])
-            + f'94%{{opacity:{opacity:.2f}}}'
-            + f'100%{{transform:translate({drift:.1f}px,{H+48:.0f}px) rotate({rotation+180:.1f}deg);opacity:0}}}}'
-        )
-        out += keyframes
-
-        scale = rnd.uniform(.62, .98)
-        duration = rnd.uniform(18, 29)
+        # 花瓣自身的大小、透明度、播放相位和周期均不相同。
+        scale = rnd.uniform(.58, .9)
+        duration = rnd.uniform(78, 118)
         delay = -rnd.uniform(0, duration)
+        opacity = rnd.uniform(.22, .36)
+        keyframes = [f"@keyframes petalFall{i}{{"]
+
+        for seg_start, seg_end in segments:
+            # 约四分之三的轨迹贴近两侧；其余少量穿过中部。
+            zone_roll = rnd.random()
+            if zone_roll < .38:
+                x_min, x_max = 24, 210
+            elif zone_roll < .76:
+                x_min, x_max = W - 210, W - 24
+            else:
+                x_min, x_max = 210, W - 210
+
+            x0 = rnd.uniform(x_min, x_max)
+            y0 = rnd.uniform(-48, -16)
+            angle = rnd.uniform(-180, 180)
+            sx = rnd.uniform(.62, 1.22)
+            sy = rnd.uniform(.78, 1.12)
+            start_transform = transform(x0, y0, angle, sx, sy)
+            keyframes.append(
+                f"{seg_start}%{{transform:{start_transform};opacity:0}}"
+            )
+
+            fade_in = seg_start + (seg_end - seg_start) * .09
+            keyframes.append(
+                f"{fade_in:.2f}%{{transform:{start_transform};opacity:{opacity:.2f};"
+                f"animation-timing-function:{rnd.choice(easings)}}}"
+            )
+
+            # 时间节点和空间节点分别随机采样，不再沿固定百分比匀速下落。
+            time_fracs = sorted(rnd.uniform(.16, .84) for _ in range(5))
+            y_fracs = sorted(rnd.uniform(.07, .93) for _ in range(5))
+            x = x0
+            y = y0
+            for t_frac, y_frac in zip(time_fracs, y_fracs):
+                x = max(x_min, min(x_max, x + rnd.uniform(-92, 92)))
+                y = y0 + (H + 82) * y_frac + rnd.uniform(-18, 18)
+                angle += rnd.uniform(-225, 225)
+                sx = rnd.uniform(.52, 1.28)
+                sy = rnd.uniform(.72, 1.18)
+                pct = seg_start + (seg_end - seg_start) * t_frac
+                state_opacity = opacity * rnd.uniform(.78, 1.0)
+                keyframes.append(
+                    f"{pct:.2f}%{{transform:{transform(x, y, angle, sx, sy)};"
+                    f"opacity:{state_opacity:.2f};animation-timing-function:{rnd.choice(easings)}}}"
+                )
+
+            x = max(x_min, min(x_max, x + rnd.uniform(-70, 70)))
+            y = H + rnd.uniform(34, 86)
+            angle += rnd.uniform(-260, 260)
+            sx = rnd.uniform(.55, 1.24)
+            sy = rnd.uniform(.72, 1.16)
+            end_transform = transform(x, y, angle, sx, sy)
+            fade_out = seg_end - (seg_end - seg_start) * .08
+            keyframes.append(
+                f"{fade_out:.2f}%{{transform:{end_transform};opacity:{opacity:.2f}}}"
+            )
+            keyframes.append(
+                f"{seg_end}%{{transform:{end_transform};opacity:0}}"
+            )
+
+        keyframes.append("}")
+        out += "".join(keyframes)
+
         out += (
-            f'<g transform="translate({x:.1f} -20) scale({scale:.2f})"><g class="petal" '
-            f'style="--a:petalFall{i};--d:{duration:.1f}s;--l:{delay:.1f}s">'
-            f'{shape}</g></g>'
+            f'<g class="petal" style="--a:petalFall{i};--d:{duration:.1f}s;'
+            f'--l:{delay:.1f}s;transform-box:fill-box;transform-origin:50% 50%">'
+            f'{shape}</g>'
         )
     return out + "</style>"
 
