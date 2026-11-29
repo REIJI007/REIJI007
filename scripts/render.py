@@ -28,7 +28,7 @@ USER = os.environ.get("PROFILE_USER", "REIJI007")
 W = 830  # README 内容区宽度，SVG 以 width=100% 自适应缩放
 NOW = datetime.datetime.now(ZoneInfo("Asia/Taipei"))
 TODAY = NOW.date()
-# The profile is a single shared page: everyone sees the same Taipei-time theme.
+# 主页是所有访客共享的同一个页面：大家看到的都是按台北时间选出的同一套主题。
 # 四档：05–06 黎明 dawn / 07–16 白天 light / 17–18 黄昏 dusk / 19–04 夜晚 dark
 def theme_at(hour):
     if 5 <= hour < 7:
@@ -660,18 +660,18 @@ def levels(weeks):
     return lambda n: 0 if n == 0 else 1 + sum(n > t for t in q)
 
 def exponential_cdf(x):
-    """GitHub Readme Stats rank reference: exponential cumulative distribution."""
+    """参照 GitHub Readme Stats 的等级算法：指数累积分布函数。"""
     return 1 - 2 ** (-x)
 
 def log_normal_cdf(x):
-    """Lightweight log-normal CDF approximation used by GitHub Readme Stats."""
+    """GitHub Readme Stats 使用的对数正态累积分布的轻量近似。"""
     return x / (1 + x)
 
 def calculate_rank(s):
     """
-    Reference implementation of the GitHub Readme Stats weighted rank model.
-    This profile uses the latest 12-month contribution window, not an official
-    GitHub-issued score. Lower top_percentile means a stronger estimated tier.
+    GitHub Readme Stats 加权等级模型的参照实现。
+    本主页统计的是最近 12 个月的贡献窗口，并非 GitHub 官方给出的评分。
+    top_percentile 越小，估算出的等级越高。
     """
     weights = {"commits": 2, "prs": 3, "issues": 1, "reviews": 1, "stars": 4, "followers": 1}
     medians = {"commits": 250, "prs": 50, "issues": 25, "reviews": 2, "stars": 50, "followers": 10}
@@ -1001,7 +1001,7 @@ def grain_tile(c, size=128):
     for y in range(size):
         r = bytearray()
         for x in range(size):
-            v = value(x, y) + .25 * rnd.random()             # 0 … ~1.1
+            v = value(x, y) + .25 * rnd.random()             # 取值范围 0 … 约 1.1
             a = max(0, min(255, int((v - .35) * peak * 1.6)))
             r += bytes((*col, a // 3 * 3))                    # 量化 alpha，压缩更好
         rows.append(bytes(r))
@@ -1117,7 +1117,7 @@ def main():
         ])
         write(f"card-{mode}.svg", cards[mode])
 
-    # README is static HTML, so switch the referenced asset rather than relying on JS.
+    # README 是静态 HTML，无法运行 JS，所以直接改写 README 里引用的卡片文件来切换主题。
     switch_theme()
 
 if __name__ == "__main__":
