@@ -766,22 +766,72 @@ def corner_scroll(c):
             f'<path d="M22 13 L31 22 L22 31 L13 22 Z" fill="{c["accent"]}" stroke="{g}" stroke-width="1.4"/>'
             f'<circle cx="86" cy="58" r="2" fill="{g}"/><circle cx="58" cy="86" r="2" fill="{g}"/></g>')
 
-def lace(y, x0, x1, c, down=True):
-    """扇贝蕾丝：一排半圆弧 + 弧心小孔 + 弧间小点（洛丽塔裙摆褶边）"""
-    g, r = c["gold"], 5
-    n = int((x1 - x0) // (2 * r))
-    x0 = (W - n * 2 * r) / 2
-    sgn = 1 if down else -1
-    d = f"M{x0} {y}"
+def lace(L, c, r=5):
+    """
+    扇贝蕾丝（洛丽塔裙摆褶边）：局部坐标下沿 x 轴从 0 到 L 居中排列，向 +y（卡片内侧）垂坠。
+    一排半圆弧 + 弧心小孔 + 弧间小点；不再画直线基线，四条边共用，由调用方旋转定位。
+    """
+    g = c["gold"]
+    n = int(L // (2 * r))
+    x0 = (L - n * 2 * r) / 2
+    d = f"M{x0:.1f} 0"
     holes = ""
     for i in range(n):
         xa = x0 + i * 2 * r
-        d += f" A{r} {r} 0 0 {0 if down else 1} {xa + 2*r} {y}"
-        holes += f'<circle cx="{xa + r}" cy="{y + sgn*2.4}" r="1.1"/>'
-        holes += f'<circle cx="{xa}" cy="{y + sgn*7.5}" r=".8"/>'
-    return (f'<g opacity=".55"><path d="M{x0} {y} H{x0 + n*2*r}" stroke="{g}" stroke-width=".7"/>'
-            f'<path d="{d}" fill="none" stroke="{g}" stroke-width=".9"/>'
+        d += f" A{r} {r} 0 0 0 {xa + 2*r:.1f} 0"
+        holes += f'<circle cx="{xa + r:.1f}" cy="2.4" r="1.1"/>'
+        holes += f'<circle cx="{xa:.1f}" cy="7.5" r=".8"/>'
+    holes += f'<circle cx="{x0 + n*2*r:.1f}" cy="7.5" r=".8"/>'
+    return (f'<g opacity=".55"><path d="{d}" fill="none" stroke="{g}" stroke-width=".9"/>'
             f'<g fill="{g}">{holes}</g></g>')
+
+VINE_P = 32   # 卷草纹单元的基准周期（px），每条边按长度微调成整数个周期，保证两端对称
+
+def vine_unit(c):
+    """
+    卷草纹单元（周期 32，中心线 y=0，局部 +y 指向卡片内侧）：
+    正弦主茎 + 上下交替的回旋卷须 + 水滴叶 + 卷须心小珠，首尾相接成连续藤蔓。
+    """
+    g = c["gold"]
+    st = f'fill="none" stroke="{g}" stroke-linecap="round"'
+    return (f'<g id="vine-unit">'
+            f'<path d="M0 0 Q8 -7 16 0 Q24 7 32 0" {st} stroke-width="1.3"/>'                 # 主茎
+            f'<path d="M19 2.4 C21 -3 27 -5.2 28.6 -2 C29.6 0 27.2 1.1 26 -.5" {st} stroke-width=".9"/>'  # 外卷须
+            f'<path d="M3 -2.4 C5 3 11 5.2 12.6 2 C13.6 0 11.2 -1.1 10 .5" {st} stroke-width=".9"/>'      # 内卷须
+            f'<path d="M19 2.4 C17 4.2 15 6.4 12.8 6.6 C13.8 4.6 16 3 19 2.4 Z" fill="{g}"/>'          # 内叶
+            f'<path d="M3 -2.4 C1 -4.2 -1 -6.4 -3.2 -6.6 C-2.2 -4.6 0 -3 3 -2.4 Z" fill="{g}"/>'       # 外叶
+            f'<circle cx="27.3" cy="-1.3" r=".9" fill="{g}"/><circle cx="11.3" cy="1.3" r=".9" fill="{g}"/>'
+            f'</g>')
+
+def vine_band(L):
+    """沿局部 x 轴从 0 到 L 铺满卷草纹单元（周期按 L 取整后微调，横向轻微伸缩）"""
+    n = max(1, round(L / VINE_P))
+    k = L / (n * VINE_P)
+    return "".join(
+        f'<use href="#vine-unit" transform="translate({i * VINE_P * k:.2f} 0) scale({k:.4f} 1)"/>'
+        for i in range(n)
+    )
+
+def edge_ornament(H, c):
+    """
+    四边连续花纹：四边外圈卷草藤蔓（从角饰卷尾 x≈96 处接续）；上下两边另垂扇贝蕾丝。
+    左右两边不加蕾丝：贡献热力图横向几乎贴满内容区（x≈30），蕾丝会与色块相撞。
+    每条边在局部坐标里横向绘制，再用 transform 放到上 / 右 / 下 / 左，+y 始终朝向卡片内侧。
+    """
+    VI, VS = 14.5, 96     # 藤蔓中心线距卡片边缘 14.5；起止点与角饰外卷尾（160 × 0.6）衔接
+    LI, LS = 25, 104      # 蕾丝基线距边缘 25；避开角饰内侧卷涡
+    sides = [             # (边长, 把局部坐标映射到该边的变换)
+        (W, lambda d, s: f"translate({s} {d})"),                          # 上
+        (H, lambda d, s: f"translate({W - d} {s}) rotate(90)"),           # 右
+        (W, lambda d, s: f"translate({W - s} {H - d}) rotate(180)"),      # 下
+        (H, lambda d, s: f"translate({d} {H - s}) rotate(270)"),          # 左
+    ]
+    out = ""
+    for i, (L, tf) in enumerate(sides):
+        out += f'<g transform="{tf(VI, VS)}" opacity=".8">{vine_band(L - 2 * VS)}</g>'
+        if i % 2 == 0:    # 仅上、下两边
+            out += f'<g transform="{tf(LI, LS)}">{lace(L - 2 * LS, c)}</g>'
+    return out
 
 def compose_card(c, parts, pad=48):
     """
@@ -797,7 +847,7 @@ def compose_card(c, parts, pad=48):
     H = int(y + pad)
     g = c["gold"]
     S = .6   # 角饰缩放：角饰内框线 22/30 × 0.6 ≈ 卡片双线 13/18
-    frame = (f'<defs>{playing_card_pattern(c)}{corner_scroll(c)}{sheen_defs(H, c)}'
+    frame = (f'<defs>{playing_card_pattern(c)}{corner_scroll(c)}{vine_unit(c)}{sheen_defs(H, c)}'
              f'<clipPath id="card-clip"><rect width="{W}" height="{H}" rx="14"/></clipPath>'
              # 流光遮罩必须和底纹用同一块图案、放在同一个漂移组里：之前遮罩是静止的，
              # 底纹却在缓慢平移+缩放，流光点亮的是"原位"的花色，与漂走的花色错开形成重影
@@ -810,13 +860,8 @@ def compose_card(c, parts, pad=48):
              f'<circle class="suit-wave wave-a" cx="{W/2}" cy="{H/2}" r="310" stroke="{c["suit_glow"]}" stroke-opacity=".95"/>'
              f'<circle class="suit-wave wave-b" cx="{W/2}" cy="{H/2}" r="310" stroke="{c["suit_glow"]}" stroke-opacity=".85"/>'
              f'</g></g></g>'
-             # 双线边框在四角断开，与角饰的圆弧端点（外 46.8 / 内 42，按 0.6 缩放后）衔接
-             f'<path d="M47 13.2 H{W-47} M{W-13.2} 47 V{H-47} M{W-47} {H-13.2} H47 M13.2 {H-47} V47" '
-             f'fill="none" stroke="{g}" stroke-width="1.3" opacity=".75"/>'
-             f'<path d="M42 18 H{W-42} M{W-18} 42 V{H-42} M{W-42} {H-18} H42 M18 {H-42} V42" '
-             f'fill="none" stroke="{g}" stroke-width=".6" opacity=".55"/>'
-             + lace(18, 110, W - 110, c, down=True)
-             + lace(H - 18, 110, W - 110, c, down=False)
+             # 四边不再是直线：卷草藤蔓从四角卷尾接出，内圈扇贝蕾丝环绕一周
+             + edge_ornament(H, c)
              + motes(c, H)
              + f'<use href="#cardcorner" transform="scale({S})"/>'
              f'<use href="#cardcorner" transform="matrix({-S} 0 0 {S} {W} 0)"/>'
