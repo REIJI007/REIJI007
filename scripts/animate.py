@@ -8,8 +8,10 @@ Layers, back -> front, each with its own motion and material "feel":
   3  accessories       - jewelled chain/pendant (rigid metal, slow lagging swing),
                          black ribbons (light fabric, fast swing that bends toward the tips)
   4  head (+hand)      - rigid tiny tilt, rides on the breath; eyes blink and glance aside;
-                         hair: braids/bangs/strands with several overlapping frequencies so
-                         neighbouring strands move independently
+                         hair: braids swing (rotate + bend) about their ties, length-preserving;
+                         bangs/strands with several overlapping frequencies so neighbouring
+                         strands move independently; the hanging strand and the forearm follow
+                         the head rigidly / as a lever, never stretched across a narrow seam
                          face: a quick brow flash, a slow smile (corners lift & widen, cheeks
                          push the lower lids up, eyes narrow, a faint blush), a lopsided smirk
                          with an arched brow and a coy extra tilt while she glances aside, a
@@ -209,10 +211,24 @@ HAND_POLY = [(488, 212), (562, 212), (566, 300), (592, 330), (622, 380), (646, 4
              (600, 474), (560, 454), (528, 442), (498, 422), (482, 340)]
 _hh = poly(HEAD_POLY) | poly(HAND_POLY)
 HEADHARD = _hh.astype(np.float32)
-HEAD = smooth(1 - cv2.distanceTransform(1 - _hh, cv2.DIST_L2, 5) / 45.0)  # 1 inside
+# HEAD = how much of the head's rigid motion a pixel of the head layer follows (1 inside).
+# Everything the head layer carries outside the head polygon must follow it over a span long
+# enough to stay rigid-looking - a 45 px falloff squeezed the whole head move (~5 px) into it,
+# so the hanging strand stretched by ~30 % and the wrist by ~12 % on every tilt.
 ARM_ZONE = poly([(470, 430), (530, 440), (560, 452), (600, 472), (636, 490), (645, 600), (470, 600)])
 STRAND_ZONE = poly([(790, 375), (800, 350), (840, 330), (875, 345), (880, 440), (780, 440)])
 PIV = (600.0, 465.0)                      # chin resting on the hand
+_follow = lambda m, r: smooth(1 - cv2.distanceTransform(1 - m, cv2.DIST_L2, 5) / r)
+# forearm: bends from the elbow below the frame - follow fades out linearly along the forearm
+# (wrist y~470 -> zone bottom y 600), i.e. the arm swings as a lever instead of a rubber band
+_arm_col = cv2.dilate(ARM_ZONE, np.ones((41, 41), np.uint8))
+_d_hand = cv2.distanceTransform(1 - _hh, cv2.DIST_L2, 5)        # 0 on the hand / jaw
+_d_cut = np.maximum(600 - gy, 0)                                  # 0 where the zone meets the body
+_arm_w = smooth(_d_cut / (_d_hand + _d_cut + 1e-3))              # 1 at the wrist -> 0 at y 600
+# the strand hangs from the head: it follows the head completely (plus its own sway, hair_field)
+_strand = cv2.dilate(STRAND_ZONE, np.ones((11, 11), np.uint8))
+HEAD = np.maximum.reduce([_follow(_hh, 45.0), _follow(_strand, 30.0),
+                          _arm_col * _arm_w]).astype(np.float32)
 
 BRAID_L = soft_poly([(525, 55), (565, 105), (550, 200), (535, 300), (485, 330), (415, 300),
                      (398, 200), (415, 95), (465, 50)], 14)
@@ -223,17 +239,36 @@ BANGS = soft_poly([(575, 110), (790, 110), (800, 270), (575, 260)], 12)
 _hd = np.clip(cv2.distanceTransform(1 - poly(HAND_POLY), cv2.DIST_L2, 5) / 25.0, 0, 1)
 HAND_FREE = smooth(_hd).astype(np.float32)                 # no hair motion on the fingers
 
+# nod = the face pitching forward about the chin. A flat picture has no pitch, and scaling the
+# head layer vertically (the old way) squashes the whole silhouette - crown, braids, ears - which
+# reads as the head going flat and springing back. Instead the outline stays rigid and only the
+# face interior slides down (the front of the skull travels farther than its outline: parallax),
+# more the higher it sits above the chin, and fading toward the cheek the hand holds.
+FACE_IN = soft_poly([(560, 232), (805, 236), (812, 330), (785, 418), (705, 442), (640, 440),
+                     (566, 372)], 14)
+NOD_PAR = (FACE_IN * np.clip((PIV[1] - gy) / 180.0, 0, 1) * smooth((gx - 555) / 110.0)
+           * HAND_FREE).astype(np.float32)
+
 def hair_field(t):
     """Hair = slow, heavy, several overlapping waves (periods 8/3 s, 2 s, 1.6 s) whose phase
     varies along AND across the hair, so neighbouring strands do not move in lock-step."""
     w1, w2, w3 = TAU * t / (8 / 3), TAU * t / 2.0, TAU * t / 1.6
     dx = np.zeros((H, W), np.float32); dy = np.zeros((H, W), np.float32)
+    # Braids swing about their tie point: every point turns by an angle (growing toward the tip,
+    # with the phase travelling down the braid = it bends), so its distance from the tie never
+    # changes. The old horizontal push lengthened and shortened the sideways-looping braids by
+    # 5-12 % each cycle - they read as rubber. Amplitudes match the old ones at the tips.
+    def swing(cx, cy, theta):             # dest->src offsets of a per-pixel rotation about (cx, cy)
+        rx, ry = gx - cx, gy - cy; c, s = np.cos(theta), np.sin(theta)
+        return c * rx - s * ry - rx, s * rx + c * ry - ry
     d = np.hypot(gx - 540, gy - 85); a = np.clip((d - 25) / 230, 0, 1)
-    dx += BRAID_L * a * (7.5 * np.sin(w1 - d / 140) + 2.5 * np.sin(w2 - d / 55 + 0.7))
-    dy += BRAID_L * a * (2.2 * np.sin(w1 - d / 140 + 1.2) + 1.0 * np.sin(w3 - d / 60))
+    th = a * (7.5 * np.sin(w1 - d / 140) + 2.5 * np.sin(w2 - d / 55 + 0.7)
+              + 1.0 * np.sin(w3 - d / 60)) / 240.0
+    sx, sy = swing(540, 85, th); dx += BRAID_L * sx; dy += BRAID_L * sy
     d = np.hypot(gx - 860, gy - 85); a = np.clip((d - 25) / 260, 0, 1)
-    dx += BRAID_R * a * (8.0 * np.sin(w1 - d / 150 + 0.9) + 2.5 * np.sin(w2 - d / 55 + 2.1))
-    dy += BRAID_R * a * (2.2 * np.sin(w1 - d / 150 + 2.0) + 1.0 * np.sin(w3 - d / 60 + 1.0))
+    th = a * (8.0 * np.sin(w1 - d / 150 + 0.9) + 2.5 * np.sin(w2 - d / 55 + 2.1)
+              + 1.0 * np.sin(w3 - d / 60 + 1.0)) / 260.0
+    sx, sy = swing(860, 85, th); dx += BRAID_R * sx; dy += BRAID_R * sy
     a = np.clip((gy - 270) / 160, 0, 1)
     dx += STRAND_R * a * (4.5 * np.sin(w1 - gy / 90 + 0.3) + 1.5 * np.sin(w2 - gy / 40))
     a = np.clip((gy - 110) / 160, 0, 1) * np.clip((285 - gy) / 25, 0, 1)
@@ -412,9 +447,9 @@ def frame(i):
     ex = expression(t)
     lift, ang = 2.5 * s, np.deg2rad(0.9 * s + 0.6 * ex['smirk'])     # + coy tilt with the smirk
     hx, hy = rot_field(ang, PIV); hy = hy + lift
-    # nod: the face pitches forward about the chin -> content above the pivot slides down,
-    # proportional to its height above it (forehead ~5 px at full nod)
-    hy = hy - 0.013 * ex['nod'] * (PIV[1] - gy)
+    # nod: whole head (with the hand under the chin) dips 1 px rigidly, the face interior slides
+    # a further <= 2.6 px down (NOD_PAR) - the outline never changes height. dy < 0 = moves down
+    hy = hy - ex['nod'] * (1.0 + 2.6 * NOD_PAR)
     hb = 2.6 * b * float(BREATH_W[450, 705])                       # breath carried at the neck
     hdx, hdy = hair_field(t)
     head_dx = HEAD * hx + hdx
