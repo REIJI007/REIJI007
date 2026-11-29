@@ -202,7 +202,7 @@ def petals(c, H):
         "linear",
     )
 
-    def transform(x, y, angle, sx * scale, sy * scale):
+    def transform(x, y, angle, sx, sy):
         return f"translate({x:.1f}px,{y:.1f}px) rotate({angle:.1f}deg) scale({sx:.2f},{sy:.2f})"
 
     for i in range(count):
@@ -262,7 +262,7 @@ def petals(c, H):
             angle += rnd.uniform(-260, 260)
             sx = rnd.uniform(.55, 1.24)
             sy = rnd.uniform(.72, 1.16)
-            end_transform = transform(x, y, angle, sx, sy)
+            end_transform = transform(x, y, angle, sx * scale, sy * scale)
             fade_out = seg_end - (seg_end - seg_start) * .08
             keyframes.append(
                 f"{fade_out:.2f}%{{transform:{end_transform};opacity:{opacity:.2f}}}"
