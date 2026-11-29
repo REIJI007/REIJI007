@@ -201,7 +201,8 @@ def petals(c, H):
 
         # 为每片花瓣生成独立的风偏与旋转累积，不再共用两条固定轨迹。
         drift = 0.0
-        rotation = rnd.uniform(-35, 35)
+        start_rotation = rnd.uniform(-35, 35)
+        rotation = start_rotation
         points = []
         for j, pct in enumerate(progress):
             if j:
@@ -213,7 +214,7 @@ def petals(c, H):
             )
         opacity = rnd.uniform(.28, .43)
         keyframes = (
-            f'@keyframes petalFall{i}{{0%{{transform:translate(0,0) rotate({rotation:.1f}deg);opacity:0}}'
+            f'@keyframes petalFall{i}{{0%{{transform:translate(0,0) rotate({start_rotation:.1f}deg);opacity:0}}'
             f'6%{{opacity:{opacity:.2f}}}'
             + ''.join(points[1:-1])
             + f'94%{{opacity:{opacity:.2f}}}'
