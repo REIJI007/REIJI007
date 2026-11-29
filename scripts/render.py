@@ -202,7 +202,7 @@ def petals(c, H):
         "linear",
     )
 
-    def transform(x, y, angle, sx, sy):
+    def transform(x, y, angle, sx * scale, sy * scale):
         return f"translate({x:.1f}px,{y:.1f}px) rotate({angle:.1f}deg) scale({sx:.2f},{sy:.2f})"
 
     for i in range(count):
@@ -228,7 +228,7 @@ def petals(c, H):
             angle = rnd.uniform(-180, 180)
             sx = rnd.uniform(.62, 1.22)
             sy = rnd.uniform(.78, 1.12)
-            start_transform = transform(x0, y0, angle, sx, sy)
+            start_transform = transform(x0, y0, angle, sx * scale, sy * scale)
             keyframes.append(
                 f"{seg_start}%{{transform:{start_transform};opacity:0}}"
             )
@@ -253,7 +253,7 @@ def petals(c, H):
                 pct = seg_start + (seg_end - seg_start) * t_frac
                 state_opacity = opacity * rnd.uniform(.78, 1.0)
                 keyframes.append(
-                    f"{pct:.2f}%{{transform:{transform(x, y, angle, sx, sy)};"
+                    f"{pct:.2f}%{{transform:{transform(x, y, angle, sx * scale, sy * scale)};"
                     f"opacity:{state_opacity:.2f};animation-timing-function:{rnd.choice(easings)}}}"
                 )
 
