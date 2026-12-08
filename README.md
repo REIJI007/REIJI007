@@ -10,6 +10,6 @@
 </picture></a>
 
 <!-- 信息卡片随台北时间切换：05–06 黎明（dawn）、07–16 白天（light）、17–18 黄昏（dusk）、19–04 夜晚（dark）；顶部动态插画保留原始配色。 -->
-<img src="./assets/svg/card-light.svg" width="100%" alt="REIJI007 — 你好，欢迎 · Hello, welcome · こんにちは、ようこそ。简介：Z世代，INTP，喜欢绘画、作曲、计算机。Gen Z, INTP, into drawing, composing, and computers. Z世代、INTP。絵を描くこと、作曲、コンピューターが好き。GitHub 统计与贡献热力图。感谢来访 · Thanks for stopping by · またね。" />
+<img src="./assets/svg/card-dawn.svg" width="100%" alt="REIJI007 — 你好，欢迎 · Hello, welcome · こんにちは、ようこそ。简介：Z世代，INTP，喜欢绘画、作曲、计算机。Gen Z, INTP, into drawing, composing, and computers. Z世代、INTP。絵を描くこと、作曲、コンピューターが好き。GitHub 统计与贡献热力图。感谢来访 · Thanks for stopping by · またね。" />
 
 </div>
