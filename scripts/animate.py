@@ -25,7 +25,7 @@
       直到每个编码器各自只量化一次。输出为 8 秒无缝循环：
       -> out_dir/gothic-lolita.avif  1920x1080@60，AV1 10-bit 4:4:4（README 主图；全分辨率色度
                                      让红唇边缘清晰，10 位让渐变没有色带）
-         out_dir/gothic-lolita.webp  1920x1080@30，给不支持动态 AVIF 的浏览器回退用（sharp YUV，q92）
+         out_dir/gothic-lolita.webp  1920x1080@45，给不支持动态 AVIF 的浏览器回退用（sharp YUV，q91；再高就超过 GitHub 的 100 MiB 单文件上限）
          out_dir/gothic-lolita.mp4   1920x1080@60，H.264 8-bit 4:2:0 BT.709，带抖动（点击打开的版本）
 """
 import sys, os, subprocess, tempfile, numpy as np, cv2
@@ -541,7 +541,7 @@ if __name__ == "__main__":
            "-s", f"{OUT_W}x{OUT_H}", "-r", str(FPS), "-i", "-"]
     tags = ["-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-color_range", "tv"]
     z = "zscale=f=lanczos:min=gbr:pin=709:tin=709:rin=full:m=709:p=709:t=709:r=limited:d=ordered,format="
-    enc = [  # 所有输出的帧节奏都恒定（60，或正好一半 30）：没有抖动，不丢帧
+    enc = [  # 所有输出的帧节奏都恒定（AVIF / MP4 为 60）：没有抖动，不丢帧
         # MP4：8 位 4:2:0，保证到处都能播放；aq-mode 3 把码率偏向平坦 / 暗部区域
         # （色带最容易出现的地方），降低去块强度，避免细线稿被抹糊。
         # 每个循环只有一个关键帧，关闭场景切换检测，I/P/B 帧质量一致（ipratio = pbratio = 1）：
@@ -560,21 +560,24 @@ if __name__ == "__main__":
     procs = [subprocess.Popen(e, stdin=subprocess.PIPE) for e in enc]
     # WebP 回退不走 ffmpeg 的 libwebp_anim：它的 RGB→4:2:0 转换加上帧间局部更新，会在红唇
     # 这类小面积高饱和区域留下方块状色块。改为逐帧写 PNG，再用 img2webp -sharp_yuv 合成。
-    tmp = tempfile.TemporaryDirectory(); names = []
+    tmp = tempfile.TemporaryDirectory(); names = []; WEBP_FPS = 45
     with Pool(WORKERS) as pool:
         for i, fr in enumerate(pool.imap(frame, range(N), chunksize=4)):
-            if i % 2 == 0:                                  # 30 fps
-                names.append(f"{len(names):03d}.png")
-                cv2.imwrite(os.path.join(tmp.name, names[-1]), np.round(fr / 257.0).astype(np.uint8))
             for pr in procs: pr.stdin.write(fr.tobytes())
             if i in SNAP: cv2.imwrite(os.path.join(OUT, f"snap{i:03d}.png"), fr)
             if i % 60 == 0: print("frame", i, flush=True)
+        # WebP 是 45 fps：按它自己的时间点 t = k/45 单独渲染，而不是从 60 fps 里抽帧（那样节奏不匀）
+        times = [k * FPS / WEBP_FPS for k in range(N * WEBP_FPS // FPS)]
+        for k, fr in enumerate(pool.imap(frame, times, chunksize=4)):
+            names.append(f"{k:03d}.png")
+            cv2.imwrite(os.path.join(tmp.name, names[-1]), np.round(fr / 257.0).astype(np.uint8))
+            if k % 45 == 0: print("webp frame", k, flush=True)
     for pr in procs:
         pr.stdin.close()
         if pr.wait(): sys.exit("ffmpeg failed")
     cmd = ["img2webp", "-loop", "0", "-sharp_yuv"]
-    for i, n in enumerate(names):                           # 33/33/34 ms：总时长恰好 8 秒
-        cmd += ["-d", "34" if i % 3 == 2 else "33", "-lossy", "-q", "92", "-m", "4", n]
+    for i, n in enumerate(names):                           # 22/23 ms 交替，每 9 帧恰好 200 ms：总时长 8 秒
+        cmd += ["-d", "23" if i % 9 in (2, 6) else "22", "-lossy", "-q", "91", "-m", "4", n]
     subprocess.run(cmd + ["-o", os.path.abspath(os.path.join(OUT, "gothic-lolita.webp"))], cwd=tmp.name, check=True)
     tmp.cleanup()
     print("done", N, f"{W2}x{H2} -> {OUT_W}x{OUT_H}")
