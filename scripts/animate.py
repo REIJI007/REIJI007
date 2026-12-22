@@ -8,15 +8,12 @@
   2  蕾丝裙            - 每层荷叶边在一阵缓慢的风里整体摆动，自由边缘摆得最多
   3  饰品              - 宝石链 / 吊坠（刚性金属，慢而滞后的摆动），
                          黑色缎带（轻薄布料，快速摆动，越到末端弯得越多）
-  4  头部（含手）      - 刚体微倾，随呼吸起伏；眼睛眨眼、视线瞥向一侧；
+  4  头部（含手）      - 刚体微倾，随呼吸起伏；眼睛眨眼、视线瞥向一侧（脸部本身不变形）；
                          头发：麻花辫绕扎发点摆动（旋转 + 弯曲），长度保持不变；
                          刘海和发丝叠加多个频率，相邻发丝各自独立运动；
                          垂下的鬓发刚性跟随头部，前臂像杠杆一样跟随，
                          都不会在一条窄缝里被拉伸
-                         表情：快速挑一下眉；缓慢的微笑（嘴角上扬并变宽、脸颊把下眼睑
-                         往上推、眼睛眯起、淡淡的腮红）；视线瞥开时变成一侧嘴角上扬的
-                         坏笑，同时挑起一侧眉毛、头再俏皮地多歪一点；短暂抿嘴并轻轻点头；
-                         嘴角也随呼吸微动
+                         脸部不做任何局部变形，只随整个头部做刚体运动
 图层移动后露出的细缝，用下一层预先修补（inpaint）好的底板填充。
 
 依赖：opencv-python numpy（仅当缓存的遮罩缺失时才需要 rembg[cpu]），ffmpeg（>= 6，需带 zimg）、img2webp（apt install webp）
@@ -50,7 +47,7 @@ GRAY = cv2.cvtColor(img.astype(np.uint8), cv2.COLOR_BGR2GRAY)
 
 # ======================= 原图清理（嘴部 / 下半张脸） =======================
 # 原图 JPEG 是 4:2:0 采样：色度只有一半分辨率，并按 16x16 的块量化，所以嘴唇的红色
-# 在皮肤上是一级级方块状的台阶，并不贴合画出来的唇线。每个表情都会把这些台阶一起
+# 在皮肤上是一级级方块状的台阶，并不贴合画出来的唇线。头部运动时这些台阶会一起
 # 扭曲，看上去就是锯齿状、还在爬动的唇边。所以在任何变形之前从根源上修掉：先用
 # 自引导滤波对亮度去块（抹平幅度很小的块状台阶，同时保留线稿），再以亮度为引导
 # 重新推出色度，让红色边缘吸附到画出来的唇线上。只处理下半张脸：在其他地方
@@ -149,34 +146,9 @@ for e in EYES:
         taper = smooth((x - x0) / 12.0) * smooth((x1 - x) / 12.0)
         GAZE_W[int(np.ceil(yu + 0.5)):int(yl - 0.5) + 1, x] = taper
 
-# ======================= 嘴 / 脸颊：表情 =======================
-# 嘴唇是闭合的线稿，所以每个表情都只是把已经画好的内容做一次小而平滑的变形（不重绘）。
-# 在原图上描出的关键点：左嘴角 (616,390)，右嘴角 (689,404)，下唇中点 (650,409)。
-# 偏移量都是"目标 -> 源"：dy = +u 表示该部位向上移动 u px。
-# 所有分量叠加后的最大梯度小于 0.75 px/px，所以变形永远不会折叠。
-def gbump(cx, cy, sx, sy):
-    return np.exp(-(((gx - cx) / sx) ** 2 + ((gy - cy) / sy) ** 2) / 2).astype(np.float32)
-
-MCL, MCR = gbump(616, 390, 10, 7), gbump(689, 404, 10, 7)          # 左右嘴角
-LIP_LO = gbump(651, 410, 16, 5.5)                                     # 下唇主体
-CHEEK_L, CHEEK_R = gbump(596, 330, 16, 9), gbump(738, 352, 20, 10)    # 下眼睑正下方的脸颊
-ZERO = np.zeros((H, W), np.float32)
-# 每个表情通道强度为 1 时的 (dx, dy)；幅度按 README 显示宽度（约 830 px，大约是原图的
-# 一半）来定，在那个尺寸下整张嘴只有约 40 px 宽
-SMILE = (2.4 * MCL - 2.6 * MCR,                                        # 嘴角向外拉宽
-         4.8 * MCL + 5.2 * MCR + 0.6 * LIP_LO + 1.4 * CHEEK_L + 1.6 * CHEEK_R)
-SMIRK = (-1.0 * MCR, 2.6 * MCR)                                        # 只动右嘴角
-PRESS = (-1.3 * MCL + 1.3 * MCR,                                       # 嘴角向内收
-         2.0 * LIP_LO + 0.6 * MCL + 0.6 * MCR)                         # 下唇向上卷
-CORNER = (ZERO, 0.7 * MCL + 0.7 * MCR)                                 # 随呼吸的极小上扬
-# 眉毛透过刘海露出来，是几条细线：左眉约 (563..640, 240..270)，右眉约 (700..783, 277..287)
-BROW_L = gbump(602, 256, 30, 9); BROW_R = gbump(742, 282, 32, 8)
-BROW = (ZERO, 4.5 * BROW_L + 4.2 * BROW_R)                             # 双眉上挑（刘海是竖直走向的，所以发丝几乎不会被弯折）
-ARCH = (ZERO, 3.2 * BROW_R)                                            # 右眉挑起
-# 脸颊上淡淡的腮红（只改颜色，按 BGR 通道相乘），作用在头部图层上
-BLUSH = np.clip(gbump(588, 352, 24, 16) + gbump(748, 376, 28, 17), 0, 1)
-BLUSH_TINT = np.array([0.93, 0.90, 1.05], np.float32)
-
+# ======================= 头部动作时间轴 =======================
+# 脸部不做任何局部变形：嘴、眉、脸颊、下颌的相对位置与原图完全一致，
+# 神态只靠整个头部（含托腮的手）的刚体运动来表现。
 def env(t, a, b, rise, fall):
     """0 -> 1 -> 0 的包络：在 [a, a+rise] 内缓入，在 [b-fall, b] 内缓出。"""
     if t <= a or t >= b: return 0.0
@@ -186,20 +158,9 @@ def smoother(x):                          # C2 缓动：两端的速度和加速
     x = min(max(x, 0.0), 1.0)             # 所以嘴唇起动和停下时都不会有可见的顿挫
     return x * x * x * (x * (6 * x - 15) + 10)
 
-def expression(t):
-    """表情时间轴。所有通道在 t = 0 和 t = 8 s 时都为 0，保证循环无缝。
-    1.0 s  快速挑眉（"哦，嗨"）；1.2 s 微笑逐渐出现（眼睛眯起，淡淡腮红）；
-    2.45 s 加深成一侧嘴角上扬的坏笑，挑起一侧眉毛，在视线瞥开的同时俏皮地歪头；
-    5.0 s  表情消退；5.35 s 短暂抿嘴（"嗯"）并轻轻点头。"""
-    return dict(flash=env(t, 1.0, 1.65, 0.15, 0.35), smile=env(t, 1.2, 5.3, 0.7, 0.8),
-                smirk=env(t, 2.45, 4.5, 0.35, 0.5), press=env(t, 5.35, 6.0, 0.18, 0.3),
-                nod=env(t, 5.3, 6.15, 0.3, 0.45))
-
-def face_field(t, b):
-    e = expression(t)
-    w = ((SMILE, e['smile']), (SMIRK, e['smirk']), (PRESS, e['press']), (CORNER, b),
-         (BROW, e['flash']), (ARCH, e['smirk']))
-    return sum(f[0] * k for f, k in w), sum(f[1] * k for f, k in w)
+def head_motion(t):
+    """歪头与点头的包络。t = 0 和 t = 8 s 时都为 0，保证循环无缝。"""
+    return dict(cock=env(t, 2.4, 4.6, 0.6, 0.8), nod=env(t, 5.3, 6.4, 0.45, 0.55))
 
 # ======================= 头部（含手）：刚体，在下颌处硬切 =======================
 HEAD_POLY = [(395, 60), (470, 42), (560, 40), (700, 40), (830, 44), (950, 58), (1022, 140),
@@ -239,14 +200,11 @@ BANGS = soft_poly([(575, 110), (790, 110), (800, 270), (575, 260)], 12)
 _hd = np.clip(cv2.distanceTransform(1 - poly(HAND_POLY), cv2.DIST_L2, 5) / 25.0, 0, 1)
 HAND_FREE = smooth(_hd).astype(np.float32)                 # 手指上不叠加头发的运动
 
-# 点头 = 脸以下巴为支点向前俯。平面画面里没有真正的俯仰；以前的做法是把头部图层
-# 竖直缩放，会把整个轮廓（头顶、发辫、耳朵）一起压扁，看起来就像头变扁再弹回。
-# 现在轮廓保持刚体，只让脸的内部向下滑（头骨正面比轮廓移动得更远：视差），
-# 离下巴越高滑得越多，并且越靠近被手托着的那侧脸颊越弱。
-FACE_IN = soft_poly([(560, 232), (805, 236), (812, 330), (785, 418), (705, 442), (640, 440),
-                     (566, 372)], 14)
-NOD_PAR = (FACE_IN * np.clip((PIV[1] - gy) / 180.0, 0, 1) * smooth((gx - 555) / 110.0)
-           * HAND_FREE).astype(np.float32)
+# 脸部保护区：头发的摆动在这里归零，避免发辫 / 刘海的位移场把脸和眉眼带歪
+FACE_KEEP = poly([(562, 236), (800, 240), (812, 330), (785, 415), (720, 440), (645, 445),
+                  (575, 395), (552, 300)])
+FACE_FREE = smooth(cv2.distanceTransform(1 - FACE_KEEP, cv2.DIST_L2, 5) / 30.0).astype(np.float32)
+HEAD = np.maximum(HEAD, _follow(FACE_KEEP, 30.0)).astype(np.float32)     # 整张脸 100% 跟随头部
 
 def hair_field(t):
     """头发 = 缓慢、沉重、彼此叠加的几列波（周期 8/3 s、2 s、1.6 s），相位沿着发丝方向
@@ -269,9 +227,9 @@ def hair_field(t):
     sx, sy = swing(860, 85, th); dx += BRAID_R * sx; dy += BRAID_R * sy
     a = np.clip((gy - 270) / 160, 0, 1)
     dx += STRAND_R * a * (4.5 * np.sin(w1 - gy / 90 + 0.3) + 1.5 * np.sin(w2 - gy / 40))
-    a = np.clip((gy - 110) / 160, 0, 1) * np.clip((285 - gy) / 25, 0, 1)
+    a = np.clip((gy - 110) / 160, 0, 1) * np.clip((240 - gy) / 30, 0, 1)
     dx += BANGS * a * (1.4 * np.sin(w2 - gy / 80 + gx / 24 + 2.0) + 0.6 * np.sin(w3 - gx / 16 + gy / 50))
-    return dx * HAND_FREE, dy * HAND_FREE
+    return dx * HAND_FREE * FACE_FREE, dy * HAND_FREE * FACE_FREE
 
 # ======================= 遮罩 / 透明度 =======================
 def cached_mask(suffix, model):
@@ -471,7 +429,6 @@ bA = {n: R(a, cv2.INTER_LINEAR)[..., None] for n, a in
 _au = R(_allA, cv2.INTER_LINEAR)[..., None]
 bigBG = _au * bigPlate + (1 - _au) * big   # 静态图层：原图，只有角色下面换成背景底板
 gx2, gy2 = np.meshgrid(np.arange(W2, dtype=np.float32), np.arange(H2, dtype=np.float32))
-bigBlush = R(BLUSH, cv2.INTER_LINEAR)
 bigBird, bigLid, bigBirdBG = R(BIRD_SRC), R(BIRD_LID), R(BIRD_BG)
 bigBirdA = R(A_BIRD, cv2.INTER_LINEAR)
 bigBars = R(BARS_A, cv2.INTER_LINEAR)[..., None]
@@ -519,12 +476,10 @@ def frame(i):
         acc_dx += zz * sx; acc_dy += zz * sy
     # ---- 头部：在呼吸之上叠加刚体微倾（8 秒周期），再加上头发
     s = 0.5 - 0.5 * np.cos(TAU * t / 8.0)
-    ex = expression(t)
-    lift, ang = 2.5 * s, np.deg2rad(0.9 * s + 0.6 * ex['smirk'])     # 坏笑时再俏皮地多歪一点
+    hm = head_motion(t)
+    lift, ang = 2.5 * s, np.deg2rad(0.9 * s + 0.7 * hm['cock'])      # 视线瞥开时头稍微多歪一点
     hx, hy = rot_field(ang, PIV); hy = hy + lift
-    # 点头：整个头（连同托着下巴的手）刚体下沉 1 px，脸的内部再额外下滑最多 2.6 px
-    # （NOD_PAR），轮廓高度始终不变。dy < 0 表示向下移动
-    hy = hy - ex['nod'] * (1.0 + 2.6 * NOD_PAR)
+    hy = hy - 2.0 * hm['nod']                                      # 点头：整个头刚体下沉 2 px
     hb = 2.6 * b * float(BREATH_W[450, 705])                       # 脖子处传上来的呼吸起伏
     hdx, hdy = hair_field(t)
     head_dx = HEAD * hx + hdx
@@ -532,15 +487,10 @@ def frame(i):
     # 眼睛在源图坐标里处理：先视线（水平，只动眼睑之间），再眨眼（竖直）
     mx = gx + head_dx; my = gy + head_dy
     myA = my.copy()
-    # 表情：在头部变形后的源坐标处取值，这样它会跟着头一起移动
-    fdx_, fdy_ = face_field(t, b)
-    m32x, m32y = mx.astype(np.float32), my.astype(np.float32)
-    mx = mx + cv2.remap(fdx_, m32x, m32y, cv2.INTER_LINEAR)
-    my = my + cv2.remap(fdy_, m32x, m32y, cv2.INTER_LINEAR)
     g = gaze(t)
     if g != 0:
         mx = mx - g * cv2.remap(GAZE_W, mx.astype(np.float32), my.astype(np.float32), cv2.INTER_LINEAR)
-    bc = max(blink_curve(t), 0.2 * ex['smile'])                    # 微笑时眼睛会眯起
+    bc = blink_curve(t)
     if bc > 0:
         my = cv2.remap(blink_map(bc), mx.astype(np.float32), my.astype(np.float32), cv2.INTER_LINEAR)
     # ---- 从后往前合成
@@ -553,9 +503,6 @@ def frame(i):
         out = a * c + (1 - a) * out
     MX = up(mx - gx) * K + gx2; MY = up(my - gy) * K + gy2; MYA = up(myA - gy) * K + gy2
     c = cv2.remap(big, MX, MY, cv2.INTER_CUBIC, borderMode=cv2.BORDER_REFLECT)
-    if ex['smile'] > 0:                                             # 淡淡的腮红跟着脸一起动
-        bl = cv2.remap(bigBlush, MX, MY, cv2.INTER_LINEAR)[..., None] * (0.55 * ex['smile'])
-        c = c * (1 + bl * (BLUSH_TINT - 1))
     a = cv2.remap(bA['head'], MX, MYA, cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT)[..., None]
     out = a * c + (1 - a) * out
     return finish(out)
@@ -563,7 +510,7 @@ def frame(i):
 SHARP = ((0.8, 1.05), (2.0, 0.35))       # (sigma, 强度)：细边缘的锐利度 + 中等尺度的力度
 def finish(out):
     """超采样帧 -> 1080p，返回 16 位 BGR（管线内部不做 8 位取整；各编码器只量化一次，
-    AVIF 用 10 位，所以平滑的肤色 / 腮红渐变不会出现色带）。
+    AVIF 用 10 位，所以平滑的肤色渐变不会出现色带）。
     1. 区域平均缩小 = 对每条变形后的边缘做盒式平均抗锯齿；
     2. 只对亮度做双尺度 USM 锐化（锐化色度会在线稿上产生彩色光晕），并按边缘强度
        设门限，平坦的渐变永远不会被增强（正是这种增强把看不见的 1 级台阶变成可见的
