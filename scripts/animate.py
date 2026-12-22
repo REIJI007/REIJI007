@@ -3,7 +3,7 @@
 
 图层从后到前，每层有自己的运动方式和材质"手感"：
   0  背景底板          - 永远不动（像素与原图完全一致）
-     笼中鸟            - 歪头、眨眼、呼吸、小跳、抖尾、啄食；栏杆和栖木留在前面不动
+     笼中鸟            - 转头张望、点头、眨眼、轻微呼吸和抖尾；栏杆和栖木留在前面不动
   1  身体              - 呼吸（胸口、肩膀起伏），袖口和袖边荷叶边摆动
   2  蕾丝裙            - 每层荷叶边在一阵缓慢的风里整体摆动，自由边缘摆得最多
   3  饰品              - 宝石链 / 吊坠（刚性金属，慢而滞后的摆动），
@@ -28,7 +28,7 @@
       直到每个编码器各自只量化一次。输出为 8 秒无缝循环：
       -> out_dir/gothic-lolita.avif  1920x1080@60，AV1 10-bit 4:4:4（README 主图；全分辨率色度
                                      让红唇边缘清晰，10 位让渐变没有色带）
-         out_dir/gothic-lolita.webp  1280x720@30，给不支持动态 AVIF 的浏览器回退用（sharp YUV，q88）
+         out_dir/gothic-lolita.webp  1920x1080@30，给不支持动态 AVIF 的浏览器回退用（sharp YUV，q92）
          out_dir/gothic-lolita.mp4   1920x1080@60，H.264 8-bit 4:2:0 BT.709，带抖动（点击打开的版本）
 """
 import sys, os, subprocess, tempfile, numpy as np, cv2
@@ -391,34 +391,36 @@ cv2.ellipse(_eye, (int(round(EYE_C[0])), int(round(EYE_C[1]))), (5, 4), 0, 0, 36
 BIRD_LID = cv2.inpaint(np.clip(BIRD_SRC, 0, 255).astype(np.uint8), _eye * 255, 3,
                        cv2.INPAINT_TELEA).astype(np.float32)
 
+# 鸟的头部是"快速转到位 → 停住"，不做匀速摇摆。(时刻, 角度°)：正 = 低头，负 = 抬头。
+HEAD_KEYS = [(1.10, -6.0), (2.35, -2.0), (3.05, 6.0), (3.95, 1.5), (4.90, 0.0),
+             (6.00, 7.0), (6.35, 2.0), (6.60, 7.0), (6.95, 0.0)]
+
 def bird_motion(t):
-    """8 秒无缝循环：呼吸 → 歪头张望 → 小跳一下 → 抖尾 → 啄两下。"""
+    """8 秒无缝循环：抬头张望 → 低头看 → 轻抖尾羽 → 点两下头。身体和脚爪保持不动。"""
+    ang, prev = 0.0, 0.0
+    for k, v in HEAD_KEYS:
+        ang += (v - prev) * smoother((t - k) / 0.16); prev = v
     return dict(
-        tilt=env(t, 0.5, 2.3, 0.14, 0.18) - 0.8 * env(t, 2.5, 3.4, 0.12, 0.16) + 0.7 * env(t, 4.9, 5.7, 0.12, 0.16),
-        hop=max(0.0, np.sin(np.pi * (t - 3.65) / 0.34)) if 3.65 < t < 3.99 else 0.0,
-        tail=(env(t, 4.05, 4.3, 0.09, 0.12) + env(t, 4.33, 4.6, 0.09, 0.14)),
-        peck=env(t, 6.1, 6.55, 0.2, 0.2) + env(t, 6.65, 7.15, 0.2, 0.25),
-        blink=max(env(t, a, a + 0.18, 0.07, 0.07) for a in (1.5, 5.3, 7.55)),
-        breath=0.5 - 0.5 * np.cos(TAU * t / 1.0))
+        head=ang,
+        tail=env(t, 4.25, 4.6, 0.1, 0.22),
+        blink=max(env(t, a, a + 0.18, 0.07, 0.07) for a in (0.6, 5.3, 7.5)),
+        breath=0.5 - 0.5 * np.cos(TAU * t / 2.0))
 
 def bird_layer(out, t):
     """把鸟画进高分辨率画面 out（原地修改 ROI）。"""
     m = bird_motion(t)
     x = gx[BY0:BY1, BX0:BX1]; y = gy[BY0:BY1, BX0:BX1]
-    sx, sy = x.copy(), y.copy()                     # 目标 -> 源，依次叠加各个关节
-    def rot(px, py, ang):
-        rx, ry = sx - px, sy - py; c, s = np.cos(ang), np.sin(ang)
-        return px + c * rx - s * ry, py + s * rx + c * ry
-    feet = (1515.0, 350.0)
-    sy = sy + 6.0 * m['hop']                        # 小跳：整只鸟离开栖木
-    grip = smooth((348 - y) / 30.0)                 # 脚爪抓住栖木，啄食时不动
-    sx, sy = rot(*feet, np.deg2rad(8.0 * m['peck']) * grip)
-    head = smooth((286 - y) / 24.0) * smooth((1548 - x) / 24.0)
-    sx, sy = rot(1512.0, 272.0, np.deg2rad(12.0 * m['tilt'] + 6.0 * m['peck']) * head)
-    tail = smooth((x - 1532) / 26.0)
-    sx, sy = rot(1532.0, 312.0, np.deg2rad(9.0 * m['tail']) * tail)
+    # 头（含喙）是一个刚体：半径 24 px 内整体转动，过渡全部放在脖子上，避免脸被拉扯
+    head = 1 - smooth((np.hypot(x - 1491.0, y - 255.0) - 24.0) / 22.0)
+    px, py = 1506.0, 272.0
+    th = np.deg2rad(m['head']) * head
+    rx, ry = x - px, y - py; c, s = np.cos(th), np.sin(th)
+    sx, sy = px + c * rx - s * ry, py + s * rx + c * ry
+    tail = smooth((x - 1540) / 24.0) * smooth((y - 290) / 20.0)
+    th = np.deg2rad(4.0 * m['tail']) * tail
+    sx = sx + (-th * (y - 312.0)); sy = sy + th * (x - 1532.0)
     chest = np.exp(-(((x - 1515) / 26.0) ** 2 + ((y - 300) / 28.0) ** 2))
-    sx = sx + chest * 1.3 * m['breath']; sy = sy + chest * 0.5 * m['breath']
+    sx = sx + chest * 0.6 * m['breath']
     # 升到高分辨率
     X0, Y0, X1, Y1 = [int(round(v * K)) for v in (BX0, BY0, BX1, BY1)]
     size = (X1 - X0, Y1 - Y0)
@@ -615,9 +617,8 @@ if __name__ == "__main__":
     with Pool(WORKERS) as pool:
         for i, fr in enumerate(pool.imap(frame, range(N), chunksize=4)):
             if i % 2 == 0:                                  # 30 fps
-                small = cv2.resize(fr, (1280, 720), interpolation=cv2.INTER_AREA)
                 names.append(f"{len(names):03d}.png")
-                cv2.imwrite(os.path.join(tmp.name, names[-1]), np.round(small / 257.0).astype(np.uint8))
+                cv2.imwrite(os.path.join(tmp.name, names[-1]), np.round(fr / 257.0).astype(np.uint8))
             for pr in procs: pr.stdin.write(fr.tobytes())
             if i in SNAP: cv2.imwrite(os.path.join(OUT, f"snap{i:03d}.png"), fr)
             if i % 60 == 0: print("frame", i, flush=True)
@@ -626,7 +627,7 @@ if __name__ == "__main__":
         if pr.wait(): sys.exit("ffmpeg failed")
     cmd = ["img2webp", "-loop", "0", "-sharp_yuv"]
     for i, n in enumerate(names):                           # 33/33/34 ms：总时长恰好 8 秒
-        cmd += ["-d", "34" if i % 3 == 2 else "33", "-lossy", "-q", "88", "-m", "4", n]
+        cmd += ["-d", "34" if i % 3 == 2 else "33", "-lossy", "-q", "92", "-m", "4", n]
     subprocess.run(cmd + ["-o", os.path.abspath(os.path.join(OUT, "gothic-lolita.webp"))], cwd=tmp.name, check=True)
     tmp.cleanup()
     print("done", N, f"{W2}x{H2} -> {OUT_W}x{OUT_H}")
