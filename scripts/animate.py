@@ -3,6 +3,7 @@
 
 图层从后到前，每层有自己的运动方式和材质"手感"：
   0  背景底板          - 永远不动（像素与原图完全一致）
+     笼中鸟            - 歪头、眨眼、呼吸、小跳、抖尾、啄食；栏杆和栖木留在前面不动
   1  身体              - 呼吸（胸口、肩膀起伏），袖口和袖边荷叶边摆动
   2  蕾丝裙            - 每层荷叶边在一阵缓慢的风里整体摆动，自由边缘摆得最多
   3  饰品              - 宝石链 / 吊坠（刚性金属，慢而滞后的摆动），
@@ -18,7 +19,7 @@
                          嘴角也随呼吸微动
 图层移动后露出的细缝，用下一层预先修补（inpaint）好的底板填充。
 
-依赖：opencv-python numpy（仅当缓存的遮罩缺失时才需要 rembg[cpu]），ffmpeg（>= 6，需带 zimg）
+依赖：opencv-python numpy（仅当缓存的遮罩缺失时才需要 rembg[cpu]），ffmpeg（>= 6，需带 zimg）、img2webp（apt install webp）
 用法：python scripts/animate.py assets/gothic-lolita.jpg out_dir [scale=2.4] [workers=2]
       PREVIEW=120,210 python scripts/animate.py ...   -> 只渲染这几帧，输出 16 位 PNG
       原图的下半张脸会先做清理（JPEG 去块 + 以亮度为引导重建色度，见 clean_face）。
@@ -27,10 +28,10 @@
       直到每个编码器各自只量化一次。输出为 8 秒无缝循环：
       -> out_dir/gothic-lolita.avif  1920x1080@60，AV1 10-bit 4:4:4（README 主图；全分辨率色度
                                      让红唇边缘清晰，10 位让渐变没有色带）
-         out_dir/gothic-lolita.webp  1280x720@30，给不支持动态 AVIF 的浏览器回退用
+         out_dir/gothic-lolita.webp  1280x720@30，给不支持动态 AVIF 的浏览器回退用（sharp YUV，q88）
          out_dir/gothic-lolita.mp4   1920x1080@60，H.264 8-bit 4:2:0 BT.709，带抖动（点击打开的版本）
 """
-import sys, os, subprocess, numpy as np, cv2
+import sys, os, subprocess, tempfile, numpy as np, cv2
 from multiprocessing import Pool
 
 SRC, OUT = sys.argv[1], sys.argv[2]
@@ -359,6 +360,78 @@ _bh = cv2.dilate((A_HEAD > 0.02).astype(np.uint8), np.ones((9, 9), np.uint8)) \
       | cv2.dilate((A_ACC > 0.02).astype(np.uint8), np.ones((7, 7), np.uint8)) | ring(A_LACE, 4, 14)
 BODY_SRC = cv2.inpaint(u8, _bh * 255, 5, cv2.INPAINT_TELEA).astype(np.float32)
 
+# ======================= 笼中鸟（背景里唯一的活物） =======================
+# 图层顺序：去掉鸟的笼内背景 -> 鸟（栏杆处已补全）-> 原图的栏杆 / 栖木（永远不动）。
+# 坐标取自原图 x∈[1400,1600]、y∈[200,400] 放大 6 倍后的描点。
+_bp = lambda pts: [(1400 + x / 6.0, 200 + y / 6.0) for x, y in pts]
+BIRD_POLY = _bp([(420,362),(452,335),(475,290),(520,248),(575,240),(628,262),(668,310),(700,385),
+                 (745,420),(850,470),(930,560),(985,620),(992,760),(1000,880),(960,880),(900,850),
+                 (830,862),(790,845),(765,850),(800,860),(745,950),(700,955),(668,945),(725,870),
+                 (712,820),(655,770),(590,700),(540,620),(510,540),(510,470),(490,420),(455,385),(425,385)])
+BIRD_BARS = [_bp(b) for b in ([(455,-20),(345,960)], [(690,-20),(563,1000)], [(920,40),(818,1030)],
+                              [(932,-20),(930,1100)], [(995,-20),(1005,1100)], [(0,915),(1000,1010)])]
+BX0, BY0, BX1, BY1 = 1440, 210, 1590, 385           # 只在这个小窗口里计算
+_q = 4                                              # 在 4 倍尺寸上画线再缩小 = 抗锯齿
+_bars = np.zeros((H * _q, W * _q), np.uint8)
+for a, b_ in BIRD_BARS:
+    cv2.line(_bars, tuple(int(v * _q) for v in a), tuple(int(v * _q) for v in b_), 255, int(4.6 * _q))
+BARS_A = cv2.resize(_bars, (W, H), interpolation=cv2.INTER_AREA).astype(np.float32) / 255.0
+_bird = poly(BIRD_POLY)
+A_BIRD = aa(cv2.dilate(_bird, np.ones((3, 3), np.uint8)))
+_barsB = (cv2.dilate((BARS_A > 0.05).astype(np.uint8), np.ones((3, 3), np.uint8)))
+_u = np.clip(img, 0, 255).astype(np.uint8)
+BIRD_SRC = cv2.inpaint(_u, (_barsB & cv2.dilate(_bird, np.ones((9, 9), np.uint8))) * 255, 4,
+                       cv2.INPAINT_TELEA).astype(np.float32)
+BIRD_BG = cv2.inpaint(_u, (cv2.dilate(_bird, np.ones((7, 7), np.uint8)) | _barsB) * 255, 6,
+                      cv2.INPAINT_TELEA).astype(np.float32)
+# 眼皮：用眼睛外圈的羽毛颜色盖住眼珠
+EYE_C = (1400 + 550 / 6.0, 200 + 322 / 6.0)
+_eye = np.zeros((H, W), np.uint8)
+cv2.ellipse(_eye, (int(round(EYE_C[0])), int(round(EYE_C[1]))), (5, 4), 0, 0, 360, 1, -1)
+BIRD_LID = cv2.inpaint(np.clip(BIRD_SRC, 0, 255).astype(np.uint8), _eye * 255, 3,
+                       cv2.INPAINT_TELEA).astype(np.float32)
+
+def bird_motion(t):
+    """8 秒无缝循环：呼吸 → 歪头张望 → 小跳一下 → 抖尾 → 啄两下。"""
+    return dict(
+        tilt=env(t, 0.5, 2.3, 0.14, 0.18) - 0.8 * env(t, 2.5, 3.4, 0.12, 0.16) + 0.7 * env(t, 4.9, 5.7, 0.12, 0.16),
+        hop=max(0.0, np.sin(np.pi * (t - 3.65) / 0.34)) if 3.65 < t < 3.99 else 0.0,
+        tail=(env(t, 4.05, 4.3, 0.09, 0.12) + env(t, 4.33, 4.6, 0.09, 0.14)),
+        peck=env(t, 6.1, 6.55, 0.2, 0.2) + env(t, 6.65, 7.15, 0.2, 0.25),
+        blink=max(env(t, a, a + 0.18, 0.07, 0.07) for a in (1.5, 5.3, 7.55)),
+        breath=0.5 - 0.5 * np.cos(TAU * t / 1.0))
+
+def bird_layer(out, t):
+    """把鸟画进高分辨率画面 out（原地修改 ROI）。"""
+    m = bird_motion(t)
+    x = gx[BY0:BY1, BX0:BX1]; y = gy[BY0:BY1, BX0:BX1]
+    sx, sy = x.copy(), y.copy()                     # 目标 -> 源，依次叠加各个关节
+    def rot(px, py, ang):
+        rx, ry = sx - px, sy - py; c, s = np.cos(ang), np.sin(ang)
+        return px + c * rx - s * ry, py + s * rx + c * ry
+    feet = (1515.0, 350.0)
+    sy = sy + 6.0 * m['hop']                        # 小跳：整只鸟离开栖木
+    grip = smooth((348 - y) / 30.0)                 # 脚爪抓住栖木，啄食时不动
+    sx, sy = rot(*feet, np.deg2rad(8.0 * m['peck']) * grip)
+    head = smooth((286 - y) / 24.0) * smooth((1548 - x) / 24.0)
+    sx, sy = rot(1512.0, 272.0, np.deg2rad(12.0 * m['tilt'] + 6.0 * m['peck']) * head)
+    tail = smooth((x - 1532) / 26.0)
+    sx, sy = rot(1532.0, 312.0, np.deg2rad(9.0 * m['tail']) * tail)
+    chest = np.exp(-(((x - 1515) / 26.0) ** 2 + ((y - 300) / 28.0) ** 2))
+    sx = sx + chest * 1.3 * m['breath']; sy = sy + chest * 0.5 * m['breath']
+    # 升到高分辨率
+    X0, Y0, X1, Y1 = [int(round(v * K)) for v in (BX0, BY0, BX1, BY1)]
+    size = (X1 - X0, Y1 - Y0)
+    hi = lambda f: cv2.resize(f.astype(np.float32), size, interpolation=cv2.INTER_CUBIC)
+    MX = gx2[Y0:Y1, X0:X1] + hi(sx - x) * K; MY = gy2[Y0:Y1, X0:X1] + hi(sy - y) * K
+    src = bigBird if m['blink'] <= 0 else bigBird + bigEye * m['blink'] * (bigLid - bigBird)
+    c = cv2.remap(src, MX, MY, cv2.INTER_CUBIC, borderMode=cv2.BORDER_REFLECT)
+    a = cv2.remap(bigBirdA, MX, MY, cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT)[..., None]
+    a = a * smooth((1565.0 * K - gx2[Y0:Y1, X0:X1]) / (3.0 * K))[..., None]   # 尾巴不越过笼子右缘 / 画框
+    roi = a * c + (1 - a) * bigBirdBG[Y0:Y1, X0:X1]
+    bar = bigBars[Y0:Y1, X0:X1]
+    out[Y0:Y1, X0:X1] = bar * big[Y0:Y1, X0:X1] + (1 - bar) * roi
+
 # ======================= 时间轴 =======================
 def breath(t):                            # 4 秒一个周期：40% 吸气，60% 呼气，带缓动
     p = (t % 4.0) / 4.0
@@ -397,6 +470,10 @@ _au = R(_allA, cv2.INTER_LINEAR)[..., None]
 bigBG = _au * bigPlate + (1 - _au) * big   # 静态图层：原图，只有角色下面换成背景底板
 gx2, gy2 = np.meshgrid(np.arange(W2, dtype=np.float32), np.arange(H2, dtype=np.float32))
 bigBlush = R(BLUSH, cv2.INTER_LINEAR)
+bigBird, bigLid, bigBirdBG = R(BIRD_SRC), R(BIRD_LID), R(BIRD_BG)
+bigBirdA = R(A_BIRD, cv2.INTER_LINEAR)
+bigBars = R(BARS_A, cv2.INTER_LINEAR)[..., None]
+bigEye = R(cv2.GaussianBlur(_eye.astype(np.float32), (0, 0), 0.8), cv2.INTER_LINEAR)[..., None]
 # 位移场用双三次插值放大：双线性插值出来的位移场在每个源像素处都有折角，会把变形后
 # 的细线（唇线、睫毛线）弯成一段段的小折线
 up = lambda f: cv2.resize(f.astype(np.float32), (W2, H2), interpolation=cv2.INTER_CUBIC)
@@ -466,6 +543,7 @@ def frame(i):
         my = cv2.remap(blink_map(bc), mx.astype(np.float32), my.astype(np.float32), cv2.INTER_LINEAR)
     # ---- 从后往前合成
     out = bigBG.copy()
+    bird_layer(out, t)
     for src, al, dx, dy in ((bigBody, bA['body'], body_dx, body_dy),
                             (big, bA['lace'], lace_dx, lace_dy),
                             (big, bA['acc'], acc_dx, acc_dy)):
@@ -529,14 +607,26 @@ if __name__ == "__main__":
         raw + ["-vf", z + "yuv444p10le", "-c:v", "libaom-av1", "-crf", "22", "-b:v", "0", "-cpu-used", "5",
                "-row-mt", "1", "-tiles", "2x2", "-g", "480", "-aom-params", "enable-keyframe-filtering=0", *tags, "-loop", "0",
                os.path.join(OUT, "gothic-lolita.avif")],
-        raw + ["-vf", "fps=30,scale=1280:-1:flags=lanczos+accurate_rnd,format=yuv420p", "-c:v", "libwebp_anim",
-               "-quality", "70", "-compression_level", "4", "-loop", "0", os.path.join(OUT, "gothic-lolita.webp")],
     ]
     procs = [subprocess.Popen(e, stdin=subprocess.PIPE) for e in enc]
+    # WebP 回退不走 ffmpeg 的 libwebp_anim：它的 RGB→4:2:0 转换加上帧间局部更新，会在红唇
+    # 这类小面积高饱和区域留下方块状色块。改为逐帧写 PNG，再用 img2webp -sharp_yuv 合成。
+    tmp = tempfile.TemporaryDirectory(); names = []
     with Pool(WORKERS) as pool:
         for i, fr in enumerate(pool.imap(frame, range(N), chunksize=4)):
+            if i % 2 == 0:                                  # 30 fps
+                small = cv2.resize(fr, (1280, 720), interpolation=cv2.INTER_AREA)
+                names.append(f"{len(names):03d}.png")
+                cv2.imwrite(os.path.join(tmp.name, names[-1]), np.round(small / 257.0).astype(np.uint8))
             for pr in procs: pr.stdin.write(fr.tobytes())
             if i in SNAP: cv2.imwrite(os.path.join(OUT, f"snap{i:03d}.png"), fr)
             if i % 60 == 0: print("frame", i, flush=True)
-    for pr in procs: pr.stdin.close(); pr.wait()
+    for pr in procs:
+        pr.stdin.close()
+        if pr.wait(): sys.exit("ffmpeg failed")
+    cmd = ["img2webp", "-loop", "0", "-sharp_yuv"]
+    for i, n in enumerate(names):                           # 33/33/34 ms：总时长恰好 8 秒
+        cmd += ["-d", "34" if i % 3 == 2 else "33", "-lossy", "-q", "88", "-m", "4", n]
+    subprocess.run(cmd + ["-o", os.path.abspath(os.path.join(OUT, "gothic-lolita.webp"))], cwd=tmp.name, check=True)
+    tmp.cleanup()
     print("done", N, f"{W2}x{H2} -> {OUT_W}x{OUT_H}")
